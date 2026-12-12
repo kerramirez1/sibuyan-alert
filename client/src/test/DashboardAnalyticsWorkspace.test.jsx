@@ -116,7 +116,7 @@ const baseProps = {
     onOpenReports: vi.fn(),
 };
 
-const transferLabel = 'Resolved from other municipalities';
+const transferLabel = 'Resolved via transfer';
 const transferTile = () => within(screen.getByTestId('overview-band')).getByText(transferLabel).parentElement;
 
 const expectTransferExport = async (resolved, transfers, incidentCount) => {
@@ -135,8 +135,10 @@ const expectTransferExport = async (resolved, transfers, incidentCount) => {
 describe('DashboardAnalyticsWorkspace', () => {
     test('defaults a missing transfer metric to zero in the overview and export', async () => {
         render(<DashboardAnalyticsWorkspace {...baseProps} />);
-        expect(within(transferTile()).getByText('0')).toBeInTheDocument();
-        expect(transferTile()).toHaveTextContent('No resolved cases in scope');
+        const tile = transferTile();
+        expect(within(tile).getByText('0')).toBeInTheDocument();
+        expect(within(tile).getByText(transferLabel)).toHaveClass('whitespace-nowrap');
+        expect(tile).toHaveTextContent('From other municipalities');
         await expectTransferExport(0, 0, 1);
     });
 

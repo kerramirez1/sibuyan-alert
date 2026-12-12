@@ -874,7 +874,7 @@ describe('DashboardMapWorkspace permissions', () => {
         expect(rowsByRole.reporter.map((card) => card.label)).toEqual(shared);
         expect(rowsByRole.responder.map((card) => card.label)).toEqual(shared);
         expect(rowsByRole.municipal_admin.map((card) => card.label)).toEqual([
-            ...shared, 'resolved from other municipalities',
+            ...shared, 'resolved via transfer',
         ]);
 
         // Only the responder's archive line is personal.
@@ -884,7 +884,7 @@ describe('DashboardMapWorkspace permissions', () => {
         expect(rowsByRole.responder[2].helper).toMatch(/closed incidents · 0 today by you/i);
     });
 
-    describe('Resolved from other municipalities', () => {
+    describe('Resolved via transfer', () => {
         const admin = {
             user: { role: 'municipal_admin', assignedMunicipality: 'Magdiwang' },
             isAdmin: true, isReporter: false,
@@ -906,8 +906,11 @@ describe('DashboardMapWorkspace permissions', () => {
             ] });
             const view = renderWorkspace(props);
             const grid = within(screen.getByTestId('map-summary-cards'));
-            const card = grid.getByRole('button', { name: 'View 2 resolved from other municipalities. Transferred in and closed here' });
+            const card = grid.getByRole('button', { name: 'View 2 resolved via transfer. Transferred in and closed here' });
             expect(card.querySelector('.bg-gray-400')).toBeInTheDocument();
+            within(card).getAllByText('Resolved via transfer').forEach((el) => {
+                expect(el).toHaveClass('whitespace-nowrap');
+            });
             expect(grid.getByRole('button', { name: /^View 5 resolved\./i })).toBeInTheDocument();
             fireEvent.click(card);
             expect(props.setResponderMapFilter).toHaveBeenCalledWith('resolved');
@@ -917,7 +920,7 @@ describe('DashboardMapWorkspace permissions', () => {
                     <DashboardMapWorkspace {...props} mapSummaryPanel="overview:resolved-from-transfers" />
                 </MemoryRouter>,
             );
-            const panel = screen.getByRole('dialog', { name: 'Resolved from other municipalities' });
+            const panel = screen.getByRole('dialog', { name: 'Resolved via transfer' });
             expect(within(panel).getAllByRole('article')).toHaveLength(2);
             expect(findReportRow(panel, 'Fire')).toBeInTheDocument();
             expect(findReportRow(panel, 'Medical')).toBeInTheDocument();
@@ -925,7 +928,7 @@ describe('DashboardMapWorkspace permissions', () => {
 
         test('shows zero and explains an empty transfer archive', () => {
             renderWorkspace(createProps({ ...admin, mapSummaryPanel: 'overview:resolved-from-transfers' }));
-            expect(screen.getByTestId('map-summary-cards').lastElementChild).toHaveAccessibleName(/^View 0 resolved from other municipalities/i);
+            expect(screen.getByTestId('map-summary-cards').lastElementChild).toHaveAccessibleName(/^View 0 resolved via transfer/i);
             expect(screen.getByText('No transferred-in incidents resolved yet')).toBeInTheDocument();
         });
     });

@@ -444,18 +444,16 @@ const MetricStripItem = ({
             names itself wrongly is worse than one set in a smaller label. */}
         <span className="relative flex w-full items-center gap-1.5 lg:hidden">
             {statusDot && <span className={`h-2 w-2 shrink-0 rounded-full ${statusDot}`} aria-hidden="true" />}
-            <span className="min-w-0 flex-1 text-left text-xs font-semibold leading-snug text-[var(--text-secondary)]">
+            <span className="min-w-0 flex-1 whitespace-nowrap text-left text-xs font-semibold leading-snug text-[var(--text-secondary)]">
                 {label}
             </span>
             <MetricStripAffordance selected={selected} />
         </span>
-        {/* From lg: the same row, with the name allowed to wrap instead of being
-            clipped. The summary column is ~300px wide, and "Active incidents" is
-            the longest name in it — a clipped name is worse than a taller card,
-            so the desktop label is never truncated. */}
+        {/* From lg: the same single-line row without truncation. The summary
+            column is ~300px wide and the shorter labels fit comfortably on one line. */}
         <span className="relative hidden w-full items-center gap-2 lg:flex">
             {statusDot && <span className={`h-2 w-2 shrink-0 rounded-full ${statusDot}`} aria-hidden="true" />}
-            <span className={`min-w-0 flex-1 text-xs font-semibold leading-snug ${selected ? 'text-[var(--accent-text)]' : 'text-[var(--text-secondary)]'}`}>
+            <span className={`min-w-0 flex-1 whitespace-nowrap text-xs font-semibold leading-snug ${selected ? 'text-[var(--accent-text)]' : 'text-[var(--text-secondary)]'}`}>
                 {label}
             </span>
             <MetricStripAffordance selected={selected} />
@@ -1071,7 +1069,7 @@ const DashboardMapWorkspace = ({
         const records = resolvedMapReports.filter((report) => (
             isResolvedFromTransfer(report, user.assignedMunicipality)
         ));
-        const label = 'Resolved from other municipalities';
+        const label = 'Resolved via transfer';
         signedInMetrics.push({
             id: TRANSFER_METRIC_ID, label, value: records.length, records,
             helper: 'Transferred in and closed here', statusDot: 'bg-gray-400',

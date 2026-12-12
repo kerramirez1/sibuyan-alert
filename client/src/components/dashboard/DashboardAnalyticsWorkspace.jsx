@@ -131,7 +131,7 @@ const SCOPE_MAP_HEADING = Object.freeze({
 
 // Related panels share one surface; typography and theme tokens stay local to analytics.
 const PANEL_SURFACE = styles.surface;
-const TRANSFER_METRIC_LABEL = 'Resolved from other municipalities';
+const TRANSFER_METRIC_LABEL = 'Resolved via transfer';
 const OVERVIEW_GRID = 'grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 [&>*:nth-child(even)]:border-l md:[&>*:nth-child(3)]:border-l max-md:[&>*:nth-child(n+3)]:border-t max-lg:[&>*:last-child]:col-span-full max-lg:[&>*:last-child]:border-t lg:[&>*:last-child]:border-l';
 const PANEL_CLASS = styles.panel;
 const PANEL_HEADER_CLASS = styles.panelHeader;
@@ -352,7 +352,7 @@ const MetricTile = ({ label, value, helper, status, accent = null }) => {
 
     return (
         <div className={`${styles.metric} ${accent ? styles.metricAttention : ''}`}>
-            <dt className={styles.metricLabel}>
+            <dt className={`${styles.metricLabel} whitespace-nowrap`}>
                 <span className={`h-2 w-2 shrink-0 rounded-full ${MAP_STATUS_CONFIG[status]?.dot || 'bg-gray-400'}`} aria-hidden="true" />
                 {label}
             </dt>
@@ -1246,7 +1246,7 @@ const DashboardAnalyticsWorkspace = ({
                         <MetricTile
                             label={TRANSFER_METRIC_LABEL}
                             value={resolvedFromTransfersCount}
-                            helper={resolvedCount > 0 ? `${transferShare}% of resolved cases` : 'No resolved cases in scope'}
+                            helper={resolvedCount > 0 ? `${transferShare}% of resolved cases` : 'From other municipalities'}
                         />
                     </dl>
 
