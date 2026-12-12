@@ -78,6 +78,7 @@ export const getAdminAnalytics = async (req, res) => {
             pendingReports,
             verifiedReports,
             transferredReports,
+            transferredInReports,
             respondingReports,
             resolvedReports,
             rejectedReports,
@@ -96,6 +97,18 @@ export const getAdminAnalytics = async (req, res) => {
             Report.countDocuments({ ...reportFilter, status: 'pending' }),
             Report.countDocuments({ ...reportFilter, status: 'verified' }),
             Report.countDocuments({ ...reportFilter, status: 'transferred' }),
+            // Transferred IN and still awaiting this office: the shared
+            // municipal scope pinned to the CURRENT municipality, the same
+            // pin the responder dispatch counts use. Transferred-out copies
+            // (origin here, handled elsewhere) and pending transfer
+            // requests (not yet approved, still the origin's) both fail
+            // the pin, so this counts exactly the transferred-in reports
+            // the queue's Transfer filter shows for this office.
+            Report.countDocuments({
+                ...reportFilter,
+                status: 'transferred',
+                municipalityName: municipality,
+            }),
             Report.countDocuments({ ...reportFilter, status: 'responding' }),
             Report.countDocuments({ ...reportFilter, status: 'resolved' }),
             Report.countDocuments({ ...reportFilter, status: 'rejected' }),
@@ -144,6 +157,7 @@ export const getAdminAnalytics = async (req, res) => {
                     pending: pendingReports,
                     verified: verifiedReports,
                     transferred: transferredReports,
+                    transferredIn: transferredInReports,
                     responding: respondingReports,
                     resolved: resolvedReports,
                     rejected: rejectedReports,

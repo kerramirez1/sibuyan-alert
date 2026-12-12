@@ -1959,6 +1959,7 @@ export const getDashboardStats = async (req, res) => {
             pendingReports,
             verifiedReports,
             transferredReports,
+            transferredInReports,
             respondingReports,
             resolvedReports,
             rejectedReports,
@@ -1975,6 +1976,16 @@ export const getDashboardStats = async (req, res) => {
             Report.countDocuments({ ...reportFilter, status: 'pending' }),
             Report.countDocuments({ ...reportFilter, status: 'verified' }),
             Report.countDocuments({ ...reportFilter, status: 'transferred' }),
+            // Transferred IN and still awaiting this office: the shared
+            // municipal scope pinned to the CURRENT municipality (same
+            // definition as getAdminAnalytics, so both endpoints keep the
+            // same reports shape). Transferred-out copies and pending
+            // transfer requests fail the pin and are never counted here.
+            Report.countDocuments({
+                ...reportFilter,
+                status: 'transferred',
+                municipalityName: municipality,
+            }),
             Report.countDocuments({ ...reportFilter, status: 'responding' }),
             Report.countDocuments({ ...reportFilter, status: 'resolved' }),
             Report.countDocuments({ ...reportFilter, status: 'rejected' }),
@@ -2012,6 +2023,7 @@ export const getDashboardStats = async (req, res) => {
                     pending: pendingReports,
                     verified: verifiedReports,
                     transferred: transferredReports,
+                    transferredIn: transferredInReports,
                     responding: respondingReports,
                     resolved: resolvedReports,
                     rejected: rejectedReports,

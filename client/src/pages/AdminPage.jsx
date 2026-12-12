@@ -67,7 +67,10 @@ const AdminKpiCard = ({ stat, loading }) => (
                     aria-hidden="true"
                 />
             </div>
-            <h2 className="metric-label">
+            <h2 className={`metric-label${stat.attention ? ' flex items-center gap-1.5' : ''}`}>
+                {stat.attention && (
+                    <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-amber-500" aria-hidden="true" />
+                )}
                 {stat.title}
             </h2>
             <p className="metric-helper">
@@ -159,7 +162,17 @@ const AdminPage = () => {
             const fetcher = user.role === 'responder'
                 ? () => analyticsAPI.getResponder()
                 : () => analyticsAPI.getAdmin();
-            const response = await dedupedFetch(`admin-stats:${dashboardCacheKey}`, fetcher);
+            // A forced refresh (socket event, reconnect, midnight) must
+            // never join a fetch that started before the event: that
+            // in-flight response can predate the change the event
+            // announced and would pin a stale count on the dashboard.
+            // The requestId guard above already discards out-of-order
+            // responses, so giving forced calls their own dedupe key is
+            // safe; ordinary revalidation still dedupes as before.
+            const response = await dedupedFetch(
+                force ? `admin-stats:${dashboardCacheKey}:force:${requestId}` : `admin-stats:${dashboardCacheKey}`,
+                fetcher,
+            );
             const nextStats = response.data?.data;
             if (!nextStats || typeof nextStats !== 'object' || Array.isArray(nextStats)) {
                 throw new Error('The dashboard analytics response was invalid.');
@@ -372,6 +385,14 @@ const AdminPage = () => {
 
     const municipality = user?.assignedMunicipality || 'Municipality scope';
     const pendingReports = stats?.reports?.pending ?? 0;
+    // Incoming transferred reports still awaiting this office. A stats
+    // payload from before this field existed renders as zero transfers,
+    // never NaN.
+    const transferredInReports = Number(stats?.reports?.transferredIn) || 0;
+    const hasTransferredIn = transferredInReports > 0;
+    const transferredInText = transferredInReports === 1
+        ? 'Includes 1 transferred from another municipality'
+        : `Includes ${transferredInReports} transferred from other municipalities`;
     const pendingVerifications = stats?.users?.pendingVerifications ?? 0;
     const totalReports = stats?.reports?.total ?? 0;
     const totalUsers = stats?.users?.total ?? 0;
@@ -394,11 +415,21 @@ const AdminPage = () => {
     // the same accessible names the queue totals always carried.
     const kpiCards = [
         {
+            // The Pending card carries the office's whole waiting pile:
+            // its own pending reports plus approved incoming transfers
+            // still awaiting this office. With transfers present the card
+            // says so, lights the attention dot, and lands on the queue's
+            // existing Transfer filter; with none it is exactly as before.
             title: 'Pending reports',
-            value: pendingReports,
-            subtext: 'Awaiting municipal review',
-            link: '/admin/reports?status=pending',
-            actionLabel: 'Review pending reports',
+            value: pendingReports + transferredInReports,
+            subtext: hasTransferredIn ? transferredInText : 'Awaiting municipal review',
+            link: hasTransferredIn
+                ? '/admin/reports?status=transferred'
+                : '/admin/reports?status=pending',
+            actionLabel: hasTransferredIn
+                ? `${transferredInText}. Review transferred reports`
+                : 'Review pending reports',
+            attention: hasTransferredIn,
         },
         {
             title: 'Pending verifications',

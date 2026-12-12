@@ -375,3 +375,170 @@ describe('AdminPage weak-signal intervals', () => {
         await waitFor(() => expect(mocks.getPresence).toHaveBeenCalled());
     });
 });
+
+describe('AdminPage pending-reports transfer inclusion', () => {
+    const adminStats = ({ pending = 3, transferredIn } = {}) => ({
+        reports: {
+            total: 24,
+            pending,
+            ...(transferredIn === undefined ? {} : { transferredIn }),
+            responding: 4,
+            resolved: 9,
+            thisMonth: 12,
+            thisWeek: 5,
+        },
+        users: { total: 58, pendingVerifications: 2 },
+        reportsByBarangay: [],
+        recentReports: [],
+        recentUsers: [],
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+        vi.restoreAllMocks();
+    });
+
+    beforeEach(async () => {
+        vi.clearAllMocks();
+        mocks.callbacks = {};
+        mocks.user = {
+            id: 'admin-1',
+            role: 'municipal_admin',
+            assignedMunicipality: 'Cajidiocan',
+        };
+        const { clearQueryCache } = await import('../utils/queryCache');
+        clearQueryCache();
+    });
+
+    test('legacy payload without transferredIn renders exactly as before', async () => {
+        mocks.getAdmin.mockResolvedValue({ data: { data: adminStats() } });
+
+        render(<AdminPage />);
+
+        const card = await screen.findByRole('link', {
+            name: 'Pending reports: 3. Review pending reports',
+        });
+        expect(card).toHaveAttribute('href', '/admin/reports?status=pending');
+        expect(screen.getByText('Awaiting municipal review')).toBeInTheDocument();
+        expect(card.querySelector('.animate-pulse')).toBeNull();
+    });
+
+    test('incoming transfers join the value, description, indicator, and link', async () => {
+        mocks.getAdmin.mockResolvedValue({
+            data: { data: adminStats({ pending: 3, transferredIn: 2 }) },
+        });
+
+        render(<AdminPage />);
+
+        const card = await screen.findByRole('link', {
+            name: /Pending reports: 5\. Includes 2 transferred from other municipalities/i,
+        });
+        expect(card).toHaveAttribute('href', '/admin/reports?status=transferred');
+        expect(screen.getByText('Includes 2 transferred from other municipalities'))
+            .toBeInTheDocument();
+        expect(card.querySelector('.animate-pulse')).not.toBeNull();
+    });
+
+    test('a single incoming transfer uses the singular description', async () => {
+        mocks.getAdmin.mockResolvedValue({
+            data: { data: adminStats({ pending: 3, transferredIn: 1 }) },
+        });
+
+        render(<AdminPage />);
+
+        const card = await screen.findByRole('link', { name: /Pending reports: 4/i });
+        expect(card).toHaveAttribute('href', '/admin/reports?status=transferred');
+        expect(screen.getByText('Includes 1 transferred from another municipality'))
+            .toBeInTheDocument();
+    });
+
+    test('only transfers, no own pending: value is the transfer count', async () => {
+        mocks.getAdmin.mockResolvedValue({
+            data: { data: adminStats({ pending: 0, transferredIn: 2 }) },
+        });
+
+        render(<AdminPage />);
+
+        const card = await screen.findByRole('link', { name: /Pending reports: 2/i });
+        expect(card).toHaveAttribute('href', '/admin/reports?status=transferred');
+        expect(card.querySelector('.animate-pulse')).not.toBeNull();
+    });
+
+    test('the other three cards are unchanged when transfers are present', async () => {
+        mocks.getAdmin.mockResolvedValue({
+            data: { data: adminStats({ pending: 3, transferredIn: 2 }) },
+        });
+
+        render(<AdminPage />);
+        await screen.findByRole('link', { name: /Pending reports: 5/i });
+
+        const verifications = screen.getByRole('link', { name: /Pending verifications: 2/i });
+        expect(verifications).toHaveAttribute('href', '/admin/users?status=pending');
+        expect(screen.getByText('Reporter accounts to verify')).toBeInTheDocument();
+
+        const responding = screen.getByRole('link', { name: /Responding: 4/i });
+        expect(responding).toHaveAttribute('href', '/admin/reports?status=responding');
+        expect(screen.getByText('Active field responses')).toBeInTheDocument();
+
+        const resolved = screen.getByRole('link', { name: /Resolved: 9/i });
+        expect(resolved).toHaveAttribute('href', '/admin/reports?status=resolved');
+        expect(screen.getByText('Closed incidents')).toBeInTheDocument();
+
+        for (const other of [verifications, responding, resolved]) {
+            expect(other.querySelector('.animate-pulse')).toBeNull();
+        }
+    });
+
+    test('an approved incoming transfer updates the card live, never joining a pre-event fetch', async () => {
+        const deferred = () => {
+            let resolve;
+            const promise = new Promise((r) => { resolve = r; });
+            return { promise, resolve };
+        };
+        const staleFetch = deferred();
+        const freshFetch = deferred();
+        mocks.getAdmin
+            .mockResolvedValueOnce({ data: { data: adminStats({ pending: 3, transferredIn: 0 }) } })
+            .mockImplementationOnce(() => staleFetch.promise)
+            .mockImplementationOnce(() => freshFetch.promise);
+
+        render(<AdminPage />);
+        const card = await screen.findByRole('link', { name: /Pending reports: 3/i });
+        expect(card).toHaveAttribute('href', '/admin/reports?status=pending');
+        expect(card.querySelector('.animate-pulse')).toBeNull();
+
+        // Capture the 150ms debounced refresh timers instead of waiting.
+        const scheduled = [];
+        vi.spyOn(window, 'setTimeout').mockImplementation((callback, delay) => {
+            if (delay === 150) scheduled.push(callback);
+            return scheduled.length;
+        });
+
+        // An unrelated event starts a stats fetch that stays in flight.
+        act(() => { mocks.callbacks.reportVerified({ id: 'r1' }); });
+        await act(async () => { scheduled.shift()(); });
+        expect(mocks.getAdmin).toHaveBeenCalledTimes(2);
+
+        // The transfer approval lands while that fetch is still in
+        // flight: the event refresh must issue its own fetch rather than
+        // join the pre-event one and pin its stale count.
+        act(() => { mocks.callbacks.transferDecided({ id: 't1' }); });
+        await act(async () => { scheduled.shift()(); });
+        expect(mocks.getAdmin).toHaveBeenCalledTimes(3);
+
+        await act(async () => {
+            freshFetch.resolve({ data: { data: adminStats({ pending: 3, transferredIn: 1 }) } });
+        });
+        const updated = screen.getByRole('link', { name: /Pending reports: 4/i });
+        expect(updated).toHaveAttribute('href', '/admin/reports?status=transferred');
+        expect(screen.getByText('Includes 1 transferred from another municipality'))
+            .toBeInTheDocument();
+        expect(updated.querySelector('.animate-pulse')).not.toBeNull();
+
+        // The pre-event response arriving late must not revert the card.
+        await act(async () => {
+            staleFetch.resolve({ data: { data: adminStats({ pending: 3, transferredIn: 0 }) } });
+        });
+        expect(screen.getByRole('link', { name: /Pending reports: 4/i })).toBeInTheDocument();
+    });
+});
