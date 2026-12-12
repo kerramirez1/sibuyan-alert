@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { VIDEO_MAX_SECONDS, VIDEO_MAX_BYTES, VIDEO_TYPES } from '../../shared/videoPolicy.mjs';
 import { RESPONDER_UNIT_TYPES } from '../config/responderUnits.js';
 import { ACCIDENT_HOTSPOT_SAFETY_CEILING } from '../config/accidentHotspots.js';
 import {
@@ -92,6 +93,17 @@ const reportSchema = new mongoose.Schema(
             default: 0,
             min: [0, 'Expected evidence count cannot be negative'],
             max: [5, 'At most 5 evidence photos are accepted per report'],
+        },
+        videoExpected: { type: Boolean, default: false },
+        evidenceVideo: {
+            type: new mongoose.Schema({
+                url: { type: String, required: true },
+                mimeType: { type: String, enum: VIDEO_TYPES, required: true },
+                sizeBytes: { type: Number, min: 1, max: VIDEO_MAX_BYTES, required: true },
+                durationSeconds: { type: Number, min: Number.MIN_VALUE, max: VIDEO_MAX_SECONDS, required: true },
+                uploadedAt: { type: Date, default: Date.now },
+            }, { _id: false }),
+            default: null,
         },
         // Stamped on create (when photos are expected) and on every photo that
         // arrives. Drives the 'uploading' vs 'incomplete' classification; it is

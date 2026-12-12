@@ -9,6 +9,10 @@ import { assessGpsAccuracy, buildLocationCapture, GPS_MAX_ACCURACY_METERS, isVal
 import { prepareEvidenceImages, validateEvidenceImageFile, getAdaptiveCompressionSettings, recordUploadThroughput } from '../utils/evidenceImage';
 import { createThrottledProgressEmitter } from '../utils/progressThrottle';
 import {
+    bindQueuedVideo,
+    buildVideoFormData,
+    makeVideoEntry,
+    extractCreatedReportId,
     buildPhotoFormData,
     clearQueuedReportSending,
     createClientReportId,
@@ -258,6 +262,7 @@ const ReportPage = () => {
     const [currentPinOffer, setCurrentPinOffer] = useState(null);
     const [locationCapture, setLocationCapture] = useState(() => initialDraft?.locationCapture ?? null);
     const [images, setImages] = useState([]);
+    const [video, setVideo] = useState(null);
     const [imagePreviews, setImagePreviews] = useState([]);
     // True when the measured link (or, before any measurement, the Network
     // Information API) says photos should compress small. Refreshed after
@@ -975,6 +980,7 @@ const ReportPage = () => {
         // attached and still arriving. buildQueueFields() delegates to this
         // function, so the queued-replay path gets the same value for free.
         if (images.length > 0) fields.expectedEvidenceCount = images.length;
+        if (video) fields.videoExpected = 'true';
 
         return fields;
     };
@@ -1012,8 +1018,14 @@ const ReportPage = () => {
     const stageOnDevice = async (clientReportId, { confirmDistinct = false, leased = true } = {}) => {
         const fields = buildQueueFields({ confirmDistinct });
 
-        const stored = await enqueueReport({ clientReportId, fields, images, leased, reporterId });
+        const params = { clientReportId, fields, images, leased, reporterId };
+        const stored = await enqueueReport({ ...params, video });
         if (stored) return { entry: stored, imagesDropped: false };
+        if (video) {
+            delete fields.videoExpected;
+            const withoutVideo = await enqueueReport(params);
+            if (withoutVideo) return { entry: withoutVideo, videoDropped: true };
+        }
         if (!images.length) return null;
 
         // Photos are the bulk of the payload. Losing them is bad; losing the
@@ -1025,7 +1037,7 @@ const ReportPage = () => {
             leased,
             reporterId,
         });
-        return fieldsOnly ? { entry: fieldsOnly, imagesDropped: true } : null;
+        return fieldsOnly ? { entry: fieldsOnly, imagesDropped: true, videoDropped: Boolean(video) } : null;
     };
 
     /** Hands the reporter to the inbox, where the queue is visible. */
@@ -1034,6 +1046,7 @@ const ReportPage = () => {
         clearReportDraft();
         setDraftRestored(false);
         toast.success(QUEUED_REPORT_MESSAGES[variant] || QUEUED_REPORT_MESSAGES.offline);
+        if (staged?.videoDropped) toast.error('No space to save the video. Your report is queued without it.');
         if (staged?.imagesDropped) {
             // Silent photo loss would look like the server dropped them.
             toast.error('The photos could not be stored on this device. The report will be sent without them.');
@@ -1064,19 +1077,11 @@ const ReportPage = () => {
         return submitData;
     };
 
-    /**
-     * The server answers create with `{ success, message, data: report }`;
-     * an idempotent replay nests the same shape. Phase 2 needs the report id,
-     * so extract it defensively — anything else means "no id", which selects
-     * the legacy all-in-one fallback instead of failing the submission.
-     */
-    const extractCreatedReportId = (response) => {
-        const payload = response?.data ?? {};
-        const report = payload?.data ?? payload?.report ?? payload;
-        const id = report?._id ?? report?.id;
-        return (typeof id === 'string' && id.trim()) || (typeof id === 'number' && Number.isFinite(id))
-            ? String(id)
-            : null;
+    const startVideoUpload = async (reportId, clientReportId, staged) => {
+        if (staged && !staged.videoDropped && await bindQueuedVideo(clientReportId, reportId)) return;
+        // Storage unavailable. Try once without holding up the report or photos.
+        const entry = makeVideoEntry({ clientReportId, reporterId }, video, reportId);
+        await reportsAPI.uploadVideo(reportId, buildVideoFormData(entry));
     };
 
     /**
@@ -1266,7 +1271,7 @@ const ReportPage = () => {
                     // must never be replayed on its own. The idempotency key
                     // survives, so the explicit "different incident" retry files
                     // exactly one report.
-                    if (staged) await removeQueuedReport(staged.entry.clientReportId);
+                    if (staged) await removeQueuedReport(staged.entry.clientReportId, { discardVideo: true });
                     setDuplicateWarning({ duplicates: error.response.data.duplicates || [] });
                     return;
                 }
@@ -1282,7 +1287,7 @@ const ReportPage = () => {
 
                 // Replaying a server-refused report would fail forever and bury
                 // the real message, so the stored copy is dropped either way.
-                if (staged) await removeQueuedReport(staged.entry.clientReportId);
+                if (staged) await removeQueuedReport(staged.entry.clientReportId, { discardVideo: true });
 
                 const responseData = error.response?.data;
                 // 400s carry the specific reason in errors[] (e.g. the future-
@@ -1321,6 +1326,19 @@ const ReportPage = () => {
             setSlowLink(getAdaptiveCompressionSettings().isSlowConnection);
 
             const createdReportId = extractCreatedReportId(createResponse);
+            if (video && createdReportId) {
+                startVideoUpload(createdReportId, queuedClientReportId, staged).catch(() => {
+                    toast.error('Report sent, but the video could not be uploaded.');
+                });
+            } else if (video && staged && !staged.videoDropped) {
+                // The server may have committed the report but omitted its ID.
+                // Replay by the same key so the clip can bind to the right report.
+                await clearQueuedReportSending(staged.entry.clientReportId);
+                reportQueued(staged, 'signalLost');
+                return;
+            } else if (video) {
+                toast.error('The video could not be linked to this report.');
+            }
 
             if (createdReportId && images.length > 0) {
                 // Phase 2: photos upload one at a time against the created
@@ -1493,6 +1511,8 @@ const ReportPage = () => {
                                 errors={errors}
                                 maxDateTime={maxDateTime}
                                 images={images}
+                                video={video}
+                                onVideoChange={setVideo}
                                 imagePreviews={imagePreviews}
                                 fileInputRef={fileInputRef}
                                 cameraInputRef={cameraInputRef}

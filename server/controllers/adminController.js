@@ -59,6 +59,12 @@ const sanitizeSearch = (value) => {
     return trimmed.slice(0, 100);
 };
 
+const reportMediaUrls = (report) => [
+    ...(report.images || []),
+    ...(report.resolutionImages || []),
+    ...(report.evidenceVideo?.url ? [report.evidenceVideo.url] : []),
+];
+
 const ensureReportScopeAccess = (user, report) => {
     if (!user?.assignedMunicipality) return false;
     return report.municipalityName === user.assignedMunicipality;
@@ -823,7 +829,11 @@ export const getAllReports = async (req, res) => {
         res.json({
             success: true,
             data: {
-                reports: reports.map(toOperationalReportSummary),
+                // An incoming transfer may be reviewed before the receiving
+                // office has access to the original media.
+                reports: reports.map(report => toOperationalReportSummary(report, {
+                    includeVideo: canViewOperationalReport(admin, report),
+                })),
                 pagination: {
                     page: safePage,
                     limit: safeLimit,
@@ -905,6 +915,7 @@ export const getOperationalReportById = async (req, res) => {
             data: {
                 ...toOperationalReport(report, {
                     includeReporterContact: canViewReporterContact(req.user, report),
+                    includeVideo: canViewOperationalReport(req.user, report),
                     includeAdministrative: isMunicipalAdminInReportScope(req.user, report) || hasPendingIncomingTransfer,
                 }),
                 viewCount: report.viewCount || 0,
@@ -1316,7 +1327,7 @@ export const deleteReport = async (req, res) => {
         // cleanup failure must not report the whole operation as failed.
         await deleteViewEventsForTarget({ targetType: 'report', targetId: report._id });
 
-        await deleteGridFsFilesByUrls([...(report.images || []), ...(report.resolutionImages || [])]);
+        await deleteGridFsFilesByUrls(reportMediaUrls(report));
 
         // Emit real-time update
         const io = req.app.get('io');
@@ -1471,12 +1482,12 @@ export const deleteUser = async (req, res) => {
             });
         }
 
-        const reportsToDelete = await Report.find({ reporter: user._id }).select('images resolutionImages');
+        const reportsToDelete = await Report.find({ reporter: user._id }).select('images resolutionImages evidenceVideo.url');
         const associatedFileUrls = [
             user.avatar,
             user.idDocument,
             user.selfiePhoto,
-            ...reportsToDelete.flatMap((report) => [...(report.images || []), ...(report.resolutionImages || [])]),
+            ...reportsToDelete.flatMap(reportMediaUrls),
         ].filter(Boolean);
 
         // 1. Delete notifications

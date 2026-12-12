@@ -2,9 +2,55 @@ import { describe, expect, test, vi as jest } from 'vitest';
 import { promises as fs } from 'fs';
 import os from 'os';
 import path from 'path';
-import { canReadFile } from '../controllers/fileController.js';
+import express from 'express';
+import request from 'supertest';
+import { Readable } from 'node:stream';
+import { canReadFile, streamFile } from '../controllers/fileController.js';
+import * as grid from '../services/gridFsService.js';
+import Report from '../models/Report.js';
 import { parseGridFsFileId, sanitizeFilename } from '../services/gridFsService.js';
 import { readImageDimensions, validateUploadContent, readUploadBuffer, cleanupTempUploadFiles } from '../middleware/upload.js';
+
+describe('private evidence video delivery', () => {
+    test('checks access before serving full, partial or conditional responses', async () => {
+        const id = '64b100000000000000000001';
+        const file = {
+            _id: id, length: 10, filename: 'clip.mp4',
+            metadata: { mimeType: 'video/mp4', visibility: 'private', category: 'report_evidence_video', ownerId: 'owner', resourceId: 'report' },
+        };
+        jest.spyOn(grid, 'findGridFsFile').mockResolvedValue(file);
+        const bytes = Buffer.from('0123456789');
+        const openDownloadStream = jest.fn((key, options) => Readable.from([bytes.subarray(options?.start, options?.end)]));
+        jest.spyOn(grid, 'getGridFsBucket').mockReturnValue({ openDownloadStream });
+        jest.spyOn(Report, 'findById').mockResolvedValue({
+            reporter: 'owner', municipalityName: 'Cajidiocan', status: 'verified',
+        });
+        const app = express();
+        app.get('/:id', (req, res) => {
+            const role = req.get('role');
+            if (role) req.user = { _id: role === 'reporter' ? 'owner' : role, role, assignedMunicipality: 'Cajidiocan' };
+            return streamFile(req, res);
+        });
+        const get = (role = 'reporter') => request(app).get('/' + id).set('role', role);
+        await get('').set('Range', 'bytes=1-3').expect(401);
+        await get('ordinary').expect(403);
+        expect(openDownloadStream).not.toHaveBeenCalled();
+        for (const role of ['municipal_admin', 'responder', 'reporter']) {
+            await get(role).expect(200).expect('Content-Length', '10').expect('Cache-Control', 'private, no-store');
+        }
+        const partial = await get().set('Range', 'bytes=2-5').expect(206)
+            .expect('Content-Range', 'bytes 2-5/10').expect('Content-Length', '4').expect('Accept-Ranges', 'bytes');
+        expect(openDownloadStream).toHaveBeenLastCalledWith(id, { start: 2, end: 6 });
+        await get().set('If-None-Match', partial.headers.etag).expect(304);
+        await get().set('Range', 'bytes=-3').expect(206).expect('Content-Range', 'bytes 7-9/10');
+        await get().set('Range', 'bytes=3-').expect(206).expect('Content-Range', 'bytes 3-9/10');
+        for (const value of ['bytes=10-', 'bytes=5-2', 'bytes=-0', 'bytes=0-1,4-5', 'invalid']) {
+            await get().set('Range', value).expect(416).expect('Content-Range', 'bytes */10');
+        }
+        file.metadata.mimeType = 'image/png';
+        await get().set('Range', 'bytes=2-5').expect(200).expect('Content-Length', '10');
+    });
+});
 
 const privateFile = {
     metadata: {

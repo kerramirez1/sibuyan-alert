@@ -1128,11 +1128,12 @@ const AccidentHistoryPage = () => {
 
                                                     {showFullDetails(report) ? (
                                                         <>
-                                                            {(report.images?.length || report.evidence?.items?.length) ? (
+                                                            {(report.images?.length || report.evidence?.items?.length || report.evidenceVideo?.url || report.videoExpected) ? (
                                                                 <div className="flex items-center gap-2">
                                                                     <ProtectedEvidenceGallery
                                                                         images={report.images}
                                                                         evidence={report.evidence}
+                                                                        videoReport={report}
                                                                         accessLevel="original"
                                                                         isOperational={true}
                                                                         variant="stacked"

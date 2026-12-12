@@ -92,6 +92,7 @@ export const uploadFileToGridFS = async (file, metadata = {}) => {
             photoId: typeof metadata.photoId === 'string' && metadata.photoId.trim()
                 ? metadata.photoId.trim()
                 : null,
+            ...(metadata.videoId ? { videoId: metadata.videoId, durationSeconds: metadata.durationSeconds } : {}),
             uploadedAt: new Date(),
         },
     });

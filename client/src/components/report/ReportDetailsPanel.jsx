@@ -4,6 +4,7 @@ import {
     HiOutlineTrash,
 } from 'react-icons/hi';
 import { INCIDENT_CATEGORIES, SEVERITY_LEVELS, getSeverityDescription } from './reportConfig';
+import VideoPicker from './VideoPicker';
 
 const FieldError = ({ id, children }) => (
     <p id={id} className="mt-1 text-xs font-medium text-red-600 dark:text-red-400">
@@ -48,6 +49,8 @@ const ReportDetailsPanel = ({
     errors,
     maxDateTime,
     images,
+    video,
+    onVideoChange,
     imagePreviews,
     fileInputRef,
     cameraInputRef,
@@ -376,6 +379,8 @@ const ReportDetailsPanel = ({
                     </p>
                 </div>
             </section>
+
+            <VideoPicker video={video} onChange={onVideoChange} disabled={loading} />
 
             {/* Submission Checkpoint */}
             <section className="mt-5 border-t border-[var(--border)] pt-5 sm:mt-6 sm:pt-6" aria-labelledby="submit-heading">

@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
-import { toPublicReport } from '../utils/publicReport.js';
+import { toPublicReport, buildReportEvidenceObject } from '../utils/publicReport.js';
+import { toOperationalReport, toOperationalReportSummary } from '../utils/operationalReport.js';
 
 describe('public report representation', () => {
     const report = {
@@ -27,6 +28,17 @@ describe('public report representation', () => {
         responders: [{ user: { _id: 'responder-1', name: 'Private Responder' }, unitName: 'MDRRMO Alpha', unitType: 'MDRRMO' }],
         responderAgency: 'MDRRMO',
     };
+
+    test('keeps video and even its existence out of public report and socket evidence payloads', () => {
+        const privateReport = { ...report, videoExpected: true, evidenceVideo: { url: '/api/files/private-video' } };
+        expect(toPublicReport(privateReport)).toEqual(toPublicReport(report));
+        expect(buildReportEvidenceObject(privateReport)).toEqual(buildReportEvidenceObject(report));
+        for (const serialize of [toOperationalReport, toOperationalReportSummary]) {
+            expect(serialize(privateReport)).toMatchObject({ evidenceVideo: privateReport.evidenceVideo, videoPending: false });
+            expect(serialize(privateReport, { includeVideo: false })).not.toHaveProperty('evidenceVideo');
+            expect(serialize({ ...privateReport, evidenceVideo: null }).videoPending).toBe(true);
+        }
+    });
 
     test('exposes only approved public fields and agency-level response data', () => {
         const result = toPublicReport(report);

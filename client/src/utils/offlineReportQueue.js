@@ -42,6 +42,7 @@
  */
 
 import { QUEUED_REPORT_SENDING_STALE_MS } from '../config/reportSubmission';
+import { validVideoAttachment } from '../../../shared/videoPolicy.mjs';
 import { GPS_MAX_ACCURACY_METERS } from '../utils/locationQuality';
 
 const DB_NAME = 'sibuyan-offline';
@@ -299,17 +300,18 @@ const requestValue = (request) => ({ __request: true, value: request });
  *   cannot persist (private mode, storage disabled, quota exhausted) — the
  *   caller must then fall back to telling the user the report was not saved.
  */
-export const enqueueReport = async ({ fields, images = [], clientReportId, leased = false, reporterId = null }) => {
+export const enqueueReport = async ({ fields, images = [], video = null, clientReportId, leased = false, reporterId = null }) => {
     if (!isOfflineQueueSupported()) return null;
 
     try {
         const safeClientReportId = typeof clientReportId === 'string' && clientReportId.trim()
             ? clientReportId.trim()
             : createClientReportId();
+        const attachVideo = validVideoAttachment(video?.file, video?.durationSeconds);
         const entry = {
             clientReportId: safeClientReportId,
             reporterId: reporterId ? String(reporterId) : null,
-            fields,
+            fields: { ...fields },
             images,
             queuedAt: Date.now(),
             attempts: 0,
@@ -317,7 +319,12 @@ export const enqueueReport = async ({ fields, images = [], clientReportId, lease
             blockedCode: null,
             sendingSince: leased ? Date.now() : null,
         };
-        await runTransaction('readwrite', (store) => store.put(entry));
+        if (attachVideo) entry.fields.videoExpected = 'true';
+        else delete entry.fields.videoExpected;
+        await runTransaction('readwrite', (store) => {
+            store.put(entry);
+            if (attachVideo) store.put(makeVideoEntry(entry, video));
+        });
         notifyQueueChanged();
         return entry;
     } catch (error) {
@@ -410,10 +417,53 @@ export const buildPhotoFormData = (entry = {}) => {
     return formData;
 };
 
-export const removeQueuedReport = async (clientReportId) => {
+export const isVideoUploadEntry = entry => entry?.kind === 'video';
+const videoKey = id => `${id}:video`;
+
+export const makeVideoEntry = (parent, video, reportId = null) => ({
+    clientReportId: videoKey(parent.clientReportId),
+    reporterId: parent.reporterId,
+    kind: 'video',
+    reportId,
+    video: video.file,
+    durationSeconds: video.durationSeconds,
+    queuedAt: Date.now(),
+    attempts: 0,
+});
+
+export const buildVideoFormData = entry => {
+    if (!validVideoAttachment(entry.video, entry.durationSeconds)) throw new Error('Invalid video attachment');
+    const data = new FormData();
+    data.append('videoId', entry.clientReportId);
+    data.append('durationSeconds', String(entry.durationSeconds));
+    data.append('video', entry.video, entry.video.name || 'video');
+    return data;
+};
+
+export const extractCreatedReportId = response => {
+    const payload = response?.data ?? {};
+    const report = payload?.data ?? payload?.report ?? payload;
+    const id = report?._id ?? report?.id;
+    return (typeof id === 'string' && id.trim()) || (typeof id === 'number' && Number.isFinite(id))
+        ? String(id) : null;
+};
+
+// The clip is a separate record even before phase 1 returns. Binding it
+// before deleting the parent keeps a crash between the two writes replayable.
+export const bindQueuedVideo = async (clientReportId, reportId) => {
+    if (!reportId) return false;
+    const bound = await patchQueuedReport(videoKey(clientReportId), () => ({ reportId }));
+    if (bound) notifyQueueChanged();
+    return bound;
+};
+
+export const removeQueuedReport = async (clientReportId, { discardVideo = false } = {}) => {
     if (!isOfflineQueueSupported()) return false;
     try {
-        await runTransaction('readwrite', (store) => store.delete(clientReportId));
+        await runTransaction('readwrite', (store) => {
+            store.delete(clientReportId);
+            if (discardVideo) store.delete(videoKey(clientReportId));
+        });
         notifyQueueChanged();
         return true;
     } catch {
@@ -543,7 +593,7 @@ const isOwnedBy = (entry, reporterId) => {
  * the reporter rather than the network.
  */
 export const partitionQueuedReports = (entries = [], { reporterId = null, now = Date.now() } = {}) => {
-    const partition = { deliverable: [], blocked: [], deferred: [], foreignCount: 0, photoDeliverable: [], photoDeferred: [] };
+    const partition = { deliverable: [], blocked: [], deferred: [], foreignCount: 0, photoDeliverable: [], photoDeferred: [], videos: [] };
 
     for (const entry of entries) {
         if (!entry) continue;
@@ -555,6 +605,10 @@ export const partitionQueuedReports = (entries = [], { reporterId = null, now = 
         // lease guard, but they are never blocked: a refused photo is dropped
         // on delivery, so they get their own buckets and never pose as
         // incident reports in report-facing counts.
+        if (isVideoUploadEntry(entry)) {
+            if (entry.reportId) partition.videos.push(entry);
+            continue;
+        }
         if (isPhotoUploadEntry(entry)) {
             if (isReplayableNow(entry, now)) partition.photoDeliverable.push(entry);
             else partition.photoDeferred.push(entry);
@@ -679,9 +733,9 @@ const isMissingReportError = (error) => {
  *
  * @returns {Promise<'sent'|'failed'>} 'sent' when the entry left the queue.
  */
-const deliverPhotoEntry = async (entry, sendPhoto) => {
+const deliverMediaEntry = async (entry, send) => {
     try {
-        await sendPhoto(entry);
+        await send(entry);
         await removeQueuedReport(entry.clientReportId);
         return 'sent';
     } catch (error) {
@@ -730,13 +784,32 @@ const runPhotoFlush = async ({ reportId, send, reporterId = null, onProgress = n
     result.attempted = photos.length;
     let done = 0;
     for (const entry of photos) {
-        const outcome = await deliverPhotoEntry(entry, send);
+        const outcome = await deliverMediaEntry(entry, send);
         if (outcome === 'sent') result.sent += 1;
         else result.failed += 1;
         done += 1;
         if (typeof onProgress === 'function') onProgress({ done, total: photos.length });
     }
     return result;
+};
+
+// Videos never occupy the report/photo flush lock. Multiple mounted sync
+// hooks share the same per-account pass, including on a slow connection.
+const videoFlushes = new Map();
+export const flushQueuedVideos = (reporterId, send) => {
+    if (videoFlushes.has(reporterId)) return videoFlushes.get(reporterId);
+    const flush = (async () => {
+        const { videos } = partitionQueuedReports(await listQueuedReports(), { reporterId });
+        for (const entry of videos) {
+            if (!validVideoAttachment(entry.video, entry.durationSeconds)) {
+                await removeQueuedReport(entry.clientReportId);
+                continue;
+            }
+            await deliverMediaEntry(entry, send);
+        }
+    })().finally(() => videoFlushes.delete(reporterId));
+    videoFlushes.set(reporterId, flush);
+    return flush;
 };
 
 export const uploadQueuedPhotos = (params) => {
@@ -779,7 +852,7 @@ export const uploadQueuedPhotos = (params) => {
 const runFlush = async (send, { reporterId = null, sendPhoto = null } = {}) => {
     const queued = (await listQueuedReports()) || [];
     const partition = partitionQueuedReports(queued, { reporterId, now: Date.now() });
-    const owned = queued.length - partition.foreignCount;
+    const owned = queued.filter(entry => !isVideoUploadEntry(entry) && isOwnedBy(entry, reporterId)).length;
     const photoOwned = partition.photoDeliverable.length + partition.photoDeferred.length;
 
     if (typeof send !== 'function') {
@@ -810,7 +883,19 @@ const runFlush = async (send, { reporterId = null, sendPhoto = null } = {}) => {
 
     for (const entry of partition.deliverable) {
         try {
-            await send(buildQueuedFormData(entry));
+            const response = await send(buildQueuedFormData(entry));
+            // The clip may already have left the queue before a crash that
+            // interrupted removal of the acknowledged parent report.
+            if (entry.fields?.videoExpected === 'true' && queued.some(item =>
+                isVideoUploadEntry(item) && item.clientReportId === videoKey(entry.clientReportId) && !item.reportId
+            )) {
+                const id = extractCreatedReportId(response);
+                if (!id || !await bindQueuedVideo(entry.clientReportId, id)) {
+                    await markAttempt(entry.clientReportId, null);
+                    result.failed += 1;
+                    continue;
+                }
+            }
             await removeQueuedReport(entry.clientReportId);
             result.sent += 1;
         } catch (error) {
@@ -833,7 +918,7 @@ const runFlush = async (send, { reporterId = null, sendPhoto = null } = {}) => {
     // entries simply stay queued for the next pass.
     if (typeof sendPhoto === 'function') {
         for (const entry of partition.photoDeliverable) {
-            const outcome = await deliverPhotoEntry(entry, sendPhoto);
+            const outcome = await deliverMediaEntry(entry, sendPhoto);
             if (outcome === 'sent') result.photosSent += 1;
             else result.failed += 1;
         }

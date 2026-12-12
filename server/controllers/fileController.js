@@ -4,7 +4,9 @@ import Report from '../models/Report.js';
 import { canViewReportEvidence, getEntityId } from '../utils/reportAccess.js';
 
 export const canReadFile = async (file, user, { findReportById = Report.findById.bind(Report) } = {}) => {
-    if (file.metadata?.visibility !== 'private') return true;
+    const isVideo = file.metadata?.category === 'report_evidence_video';
+    if (isVideo && (!user || user.role === 'ordinary')) return false;
+    if (!isVideo && file.metadata?.visibility !== 'private') return true;
 
     // Public proof of resolution — readable by everyone, including
     // unauthenticated guests. Placed before the user check because the
@@ -16,7 +18,7 @@ export const canReadFile = async (file, user, { findReportById = Report.findById
     const userId = getEntityId(user);
     if (ownerId && userId && ownerId === userId) return true;
 
-    if (file.metadata?.category === 'report_evidence') {
+    if (isVideo || file.metadata?.category === 'report_evidence') {
         const reportId = getEntityId(file.metadata?.resourceId);
         if (!reportId) return false;
 
@@ -33,6 +35,16 @@ const encodeDispositionFilename = (filename) =>
     encodeURIComponent(filename).replace(/['()*]/g, (character) =>
         `%${character.charCodeAt(0).toString(16).toUpperCase()}`
     );
+
+// HTTP's last byte is inclusive. GridFS uses an exclusive end.
+const parseVideoRange = (header, length) => {
+    const match = /^bytes=(\d*)-(\d*)$/i.exec(header.trim());
+    if (!match || (!match[1] && !match[2])) return null;
+    const start = match[1] ? Number(match[1]) : Math.max(0, length - Number(match[2]));
+    const end = match[1] && match[2] ? Math.min(length, Number(match[2]) + 1) : length;
+    if (start >= end || start >= length) return null;
+    return { start, end };
+};
 
 export const streamFile = async (req, res) => {
     try {
@@ -54,7 +66,7 @@ export const streamFile = async (req, res) => {
 
         const mimeType = file.metadata?.mimeType || file.contentType || 'application/octet-stream';
         const filename = sanitizeFilename(file.metadata?.originalName || file.filename);
-        const isPrivate = file.metadata?.visibility === 'private';
+        const isPrivate = file.metadata?.visibility === 'private' || file.metadata?.category === 'report_evidence_video';
         const etag = `"${file._id}-${file.length}"`;
 
         res.set({
@@ -66,11 +78,29 @@ export const streamFile = async (req, res) => {
             ETag: etag,
         });
 
+        const video = mimeType.startsWith('video/');
+        if (video) res.set('Accept-Ranges', 'bytes');
         if (req.headers['if-none-match'] === etag) {
             return res.status(304).end();
         }
 
-        const downloadStream = getGridFsBucket().openDownloadStream(file._id);
+        let range;
+        if (video && req.headers.range && (!req.headers['if-range'] || req.headers['if-range'] === etag)) {
+            range = parseVideoRange(req.headers.range, file.length);
+            if (!range) {
+                return res.status(416).set({
+                    'Content-Range': `bytes */${file.length}`,
+                    'Content-Length': 0,
+                }).end();
+            }
+            res.status(206).set({
+                'Content-Range': `bytes ${range.start}-${range.end - 1}/${file.length}`,
+                'Content-Length': range.end - range.start,
+            });
+        }
+        const bucket = getGridFsBucket();
+        const downloadStream = range ? bucket.openDownloadStream(file._id, range) : bucket.openDownloadStream(file._id);
+        if (video) res.once('close', () => downloadStream.destroy());
         downloadStream.once('error', (error) => {
             console.error('GridFS stream error:', error);
             if (!res.headersSent) {

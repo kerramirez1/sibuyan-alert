@@ -129,7 +129,7 @@ const OperationalIncidentSections = ({ report = {}, onRetryEvidence }) => {
                 icon={HiOutlinePhotograph}
                 title={`Evidence photos (${evidenceCount})`}
                 summary="Protected images submitted with this report"
-                defaultOpen={evidenceCount > 0}
+                defaultOpen={Boolean(evidenceCount > 0 || safeReport.videoExpected || safeReport.evidenceVideo?.url)}
             >
                 {evidenceCount > images.length ? (
                     <div className="rounded-xl border border-amber-200 bg-amber-50 p-4" role="alert">
@@ -145,6 +145,7 @@ const OperationalIncidentSections = ({ report = {}, onRetryEvidence }) => {
                     <ProtectedEvidenceGallery
                         images={images}
                         evidence={safeReport.evidence}
+                        videoReport={safeReport}
                         accessLevel="original"
                         isOperational={true}
                         variant="stacked"

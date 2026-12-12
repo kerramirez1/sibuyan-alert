@@ -381,7 +381,8 @@ const MapIncidentDetails = ({
     // Whether there is anything for the gallery to show. Counted from both the
     // declared count and the items the viewer may see, so a redacted preview and
     // an operational original are both "there is evidence".
-    const hasEvidenceToShow = totalEvidenceCount > 0 || rawEvidenceItems.length > 0;
+    const hasEvidenceToShow = totalEvidenceCount > 0 || rawEvidenceItems.length > 0
+        || ((ownsReport || isOperational) && (displayedReport?.evidenceVideo?.url || displayedReport?.videoExpected));
 
     return (
         <div className="flex flex-col">
@@ -626,7 +627,8 @@ const MapIncidentDetails = ({
                                 images={isOriginalAllowed ? (displayedReport?.images || []) : []}
                                 evidence={evidenceDescriptor}
                                 accessLevel={effectiveViewerAccess}
-                                isOwner={ownsReport && isOriginalAllowed}
+                                isOwner={ownsReport && (isOriginalAllowed || !totalEvidenceCount)}
+                                videoReport={displayedReport}
                                 isOperational={isOperational}
                                 variant="stacked"
                                 onViewImage={onViewImage || ((item) => setViewerItem(item))}

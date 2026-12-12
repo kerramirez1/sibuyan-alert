@@ -38,7 +38,7 @@ vi.mock('mongoose', async (importOriginal) => {
                         lean: async () => mocks.reportIds
                             .filter((id) => (filter?._id?.$in || [])
                                 .some((want) => String(want) === String(id)))
-                            .map((id) => ({ _id: id })),
+                            .map((id) => ({ _id: id, evidenceVideo: { url: '/api/files/linked/clip.mov' } })),
                     }),
                 }),
             };
@@ -92,6 +92,20 @@ describe('P2-7 GridFS orphan sweeper', () => {
 
         expect(result).toEqual({ checked: 3, deleted: 1 });
         expect(mocks.deleted).toEqual(['file-old-orphan']);
+    });
+
+    test('preserves linked and recently staged videos and removes stale unlinked videos', async () => {
+        const resourceId = '64b100000000000000000001';
+        const metadata = { resourceId, category: 'report_evidence_video', uploadedAt: new Date(Date.now() - 7200000) };
+        mocks.reportIds = [resourceId];
+        mocks.files = [
+            { _id: 'linked', metadata },
+            { _id: 'stale', metadata },
+            { _id: 'pending', metadata: { ...metadata, uploadedAt: new Date() } },
+            { _id: 'photo', metadata: { ...metadata, category: 'report_evidence' } },
+        ];
+        expect(await sweepGridFsOrphans()).toEqual({ checked: 1, deleted: 1 });
+        expect(mocks.deleted).toEqual(['stale']);
     });
 
     test('returns zero counts when no files reference reports', async () => {

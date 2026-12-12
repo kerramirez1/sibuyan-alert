@@ -136,7 +136,7 @@ describe('P2: resolution photos leave no orphaned GridFS files', () => {
         }, res);
 
         expect(Report.find).toHaveBeenCalledWith({ reporter: 'target-1' });
-        expect(findResult.select).toHaveBeenCalledWith('images resolutionImages');
+        expect(findResult.select).toHaveBeenCalledWith('images resolutionImages evidenceVideo.url');
         expect(deleteGridFsFilesByUrls).toHaveBeenCalledWith([
             '/api/files/1/evidence.jpg',
             '/api/files/2/resolution.jpg',

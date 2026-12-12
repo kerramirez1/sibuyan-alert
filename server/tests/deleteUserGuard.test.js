@@ -5,7 +5,7 @@ vi.mock('../models/User.js', () => ({
 }));
 
 vi.mock('../models/Report.js', () => ({
-    default: { exists: vi.fn(), find: vi.fn(), deleteMany: vi.fn() },
+    default: { exists: vi.fn(), find: vi.fn(), findById: vi.fn(), deleteMany: vi.fn() },
 }));
 
 vi.mock('../models/Notification.js', () => ({
@@ -25,7 +25,8 @@ vi.mock('../services/gridFsService.js', () => ({
     deleteGridFsFilesByUrls: vi.fn(),
 }));
 
-const { deleteUser } = await import('../controllers/adminController.js');
+const { deleteUser, deleteReport } = await import('../controllers/adminController.js');
+const { deleteGridFsFilesByUrls } = await import('../services/gridFsService.js');
 const { default: User } = await import('../models/User.js');
 const { default: Report } = await import('../models/Report.js');
 
@@ -100,6 +101,21 @@ describe('deleteUser responder/audit guard (P2-8)', () => {
             success: false,
             message: expect.stringContaining('Cannot delete user linked to incident reports'),
         }));
+    });
+
+    test('removes private video with report media on direct and account deletion', async () => {
+        const report = {
+            _id: 'report', municipalityName: 'Cajidiocan', status: 'pending', deleteOne: vi.fn(),
+            images: ['photo'], resolutionImages: ['resolution'], evidenceVideo: { url: 'video' },
+        };
+        Report.findById.mockResolvedValue(report);
+        await deleteReport(baseReq('report'), createRes());
+        expect(deleteGridFsFilesByUrls).toHaveBeenCalledWith(['photo', 'resolution', 'video']);
+        setupUsers();
+        Report.exists.mockResolvedValue(null);
+        Report.find.mockReturnValue({ select: vi.fn().mockResolvedValue([report]) });
+        await deleteUser(baseReq(), createRes());
+        expect(deleteGridFsFilesByUrls).toHaveBeenNthCalledWith(2, ['photo', 'resolution', 'video']);
     });
 
     test('still deletes a user with no incident links', async () => {

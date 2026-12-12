@@ -6,6 +6,8 @@ import { getReportIncidentTypeLabel } from '../config/incidentTypes';
 import {
     QUEUE_BLOCKED_CODES,
     buildPhotoFormData,
+    buildVideoFormData,
+    flushQueuedVideos,
     describeQueuedReport,
     flushQueuedReports,
     getBlockedReportRecovery,
@@ -203,7 +205,30 @@ export const useOfflineReportSync = () => {
         [],
     );
 
-    const discardReport = useCallback((clientReportId) => removeQueuedReport(clientReportId), []);
+    const discardReport = useCallback((clientReportId) => removeQueuedReport(clientReportId, { discardVideo: true }), []);
+
+    const pendingVideos = queue.videos?.length || 0;
+    useEffect(() => {
+        if (!isOnline || !canDeliver || !pendingVideos) return undefined;
+        let stopped = false;
+        let timer;
+        let delay = OFFLINE_SYNC_RETRY_BASE_MS;
+        const deliver = async () => {
+            try {
+                await flushQueuedVideos(reporterId, entry => reportsAPI.uploadVideo(entry.reportId, buildVideoFormData(entry)));
+            } catch {
+                // A storage outage leaves the clip queued for the next pass.
+            }
+            if (stopped) return;
+            timer = setTimeout(deliver, delay);
+            delay = Math.min(OFFLINE_SYNC_RETRY_MAX_MS, delay * OFFLINE_SYNC_RETRY_FACTOR);
+        };
+        deliver();
+        return () => {
+            stopped = true;
+            clearTimeout(timer);
+        };
+    }, [isOnline, canDeliver, pendingVideos, reporterId]);
 
     // The queue is per account, so it is re-read whenever the signed-in reporter
     // changes — a different account must never inherit the previous one's list.
@@ -295,6 +320,7 @@ export const useOfflineReportSync = () => {
         resolveBlockedReport,
         discardReport,
         pendingPhotosByReport,
+        pendingVideos,
     };
 };
 

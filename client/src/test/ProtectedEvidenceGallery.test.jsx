@@ -12,6 +12,20 @@ vi.mock('../services/api', () => ({
 }));
 
 describe('ProtectedEvidenceGallery Component', () => {
+    test('renders pending state, playback and download only for private viewers even without photos', () => {
+        const url = '/api/files/64b100000000000000000001/clip.mov';
+        const report = { evidenceVideo: { url } };
+        const { rerender, container } = render(<ProtectedEvidenceGallery videoReport={report} />);
+        expect(container.querySelector('video')).toBeNull();
+        rerender(<ProtectedEvidenceGallery isOwner videoReport={{ videoExpected: true }} />);
+        expect(screen.getByText(/video pending upload/i)).toBeInTheDocument();
+        rerender(<ProtectedEvidenceGallery isOperational videoReport={report} />);
+        const player = screen.getByLabelText('Private video evidence');
+        expect(player).toHaveAttribute('preload', 'metadata');
+        expect(player).toHaveAttribute('controls');
+        fireEvent.error(player);
+        expect(screen.getByRole('link', { name: 'Download video' })).toHaveAttribute('href', url);
+    });
     beforeEach(() => {
         clearBlobCache();
         mocks.getProtected.mockReset();

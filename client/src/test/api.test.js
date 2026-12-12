@@ -85,6 +85,15 @@ describe('API service', () => {
         expect(headers.set).toHaveBeenCalledWith('X-CSRF-Token', 'test-csrf-token');
     });
 
+    test('posts the private video as phase-two multipart evidence', async () => {
+        const { default: api, reportsAPI } = await import('../services/api');
+        const data = new FormData();
+        reportsAPI.uploadVideo('incident', data);
+        expect(api.post).toHaveBeenCalledWith('/reports/incident/evidence-video', data, expect.objectContaining({
+            headers: { 'Content-Type': 'multipart/form-data' }, timeout: expect.any(Number),
+        }));
+    });
+
     test('reportsAPI has all expected methods', async () => {
         const { reportsAPI } = await import('../services/api');
         expect(typeof reportsAPI.getAll).toBe('function');

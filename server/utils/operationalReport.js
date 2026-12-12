@@ -114,7 +114,7 @@ const pickDispatch = (source) => {
     };
 };
 
-const buildCore = (source) => ({
+const buildCore = (source, includeVideo) => ({
     _id: getEntityId(source),
     incidentCategory: source.incidentCategory,
     incidentType: source.incidentType || source.accidentType,
@@ -169,13 +169,18 @@ const buildCore = (source) => ({
     // serializer does not.
     isFalseInformation: source.isFalseInformation === true,
     dispatch: pickDispatch(source),
+    ...(includeVideo ? {
+        evidenceVideo: source.evidenceVideo ?? null,
+        videoExpected: Boolean(source.videoExpected),
+        videoPending: Boolean(source.videoExpected && !source.evidenceVideo?.url && !['resolved', 'rejected'].includes(source.status)),
+    } : {}),
 });
 
-export const toOperationalReportSummary = (report) => {
+export const toOperationalReportSummary = (report, { includeVideo = true } = {}) => {
     const source = toPlainObject(report);
     const evidence = buildReportEvidenceObject(source, { isOperational: true });
     return {
-        ...buildCore(source),
+        ...buildCore(source, includeVideo),
         reporter: pickPerson(source.reporter),
         respondedBy: pickPerson(source.respondedBy),
         resolvedBy: pickPerson(source.resolvedBy),
@@ -212,12 +217,12 @@ export const toOperationalReportSummary = (report) => {
 
 export const toOperationalReport = (
     report,
-    { includeReporterContact = false, includeAdministrative = false } = {},
+    { includeReporterContact = false, includeAdministrative = false, includeVideo = true } = {},
 ) => {
     const source = toPlainObject(report);
     const evidence = buildReportEvidenceObject(source, { isOperational: true });
     return {
-        ...buildCore(source),
+        ...buildCore(source, includeVideo),
         reporter: pickPerson(source.reporter, { includeEmail: includeReporterContact }),
         images: Array.isArray(source.images) ? source.images : [],
         resolutionImages: Array.isArray(source.resolutionImages) ? source.resolutionImages : [],

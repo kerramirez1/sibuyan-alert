@@ -183,6 +183,16 @@ const flushResponse = async (res) => {
     await evidenceProcessingQueue.drain();
 };
 
+test('declares a pending video independently of the expected photo count', async () => {
+    const req = createReq();
+    req.body.videoExpected = 'true';
+    req.body.expectedEvidenceCount = '5';
+    const res = createRes();
+    await createReport(req, res);
+    expect(Report.create).toHaveBeenCalledWith(expect.objectContaining({ videoExpected: true, evidenceExpected: 5 }));
+    await flushResponse(res);
+});
+
 beforeEach(async () => {
     vi.clearAllMocks();
     await evidenceProcessingQueue.drain();

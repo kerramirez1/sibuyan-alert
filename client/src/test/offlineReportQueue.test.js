@@ -5,6 +5,8 @@ import {
     POSSIBLE_DUPLICATE_CODE,
     QUEUE_BLOCKED_CODES,
     buildPhotoFormData,
+    buildVideoFormData,
+    flushQueuedVideos,
     buildQueuedFormData,
     clearOfflineReportQueue,
     clearQueuedReportSending,
@@ -909,6 +911,56 @@ describe('offline report queue', () => {
                 fields: {},
             })).toBe(BLOCKED_RECOVERY.guidance);
         });
+    });
+
+    test('a stale over-length candidate cannot enter or leave the video queue', async () => {
+        const storage = createIndexedDbStub();
+        try {
+            const file = new File(['too long'], 'long.mp4', { type: 'video/mp4' });
+            const entry = await enqueueReport({
+                clientReportId: 'new', fields: { videoExpected: 'true' }, video: { file, durationSeconds: 31 },
+            });
+            expect(entry.fields).not.toHaveProperty('videoExpected');
+            expect(storage.storeData.size).toBe(1);
+            expect(() => buildVideoFormData({ video: file, durationSeconds: 31 })).toThrow();
+        } finally {
+            storage.restore();
+        }
+    });
+
+    test('queues no clip when declined, then routes an offline clip independently and drops a closed rejection', async () => {
+        const storage = createIndexedDbStub();
+        try {
+            const reporterId = 'owner';
+            await enqueueReport({ reporterId, clientReportId: 'declined', fields: {}, video: null });
+            expect(storage.storeData.size).toBe(1);
+            await removeQueuedReport('declined');
+            const video = { file: new File(['clip'], 'clip.mov', { type: 'video/quicktime' }), durationSeconds: 17 };
+            await enqueueReport({ reporterId, clientReportId: 'case', fields: { videoExpected: 'true' }, video });
+            const sendVideo = vi.fn();
+            await flushQueuedVideos(reporterId, sendVideo);
+            expect(sendVideo).not.toHaveBeenCalled();
+            const sendPhoto = vi.fn();
+            const send = vi.fn(async () => ({ data: { data: { _id: 'server-id' } } }));
+            await flushQueuedReports(send, { reporterId, sendPhoto });
+            expect(send.mock.calls[0][0].has('video')).toBe(false);
+            expect(sendPhoto).not.toHaveBeenCalled();
+            await flushQueuedVideos('someone-else', sendVideo);
+            expect(sendVideo).not.toHaveBeenCalled();
+            sendVideo.mockRejectedValueOnce({ response: { status: 503 } });
+            await flushQueuedVideos(reporterId, sendVideo);
+            const [entry] = await listQueuedReports();
+            expect(entry).toMatchObject({ reportId: 'server-id', kind: 'video', attempts: 1 });
+            const form = buildVideoFormData(entry);
+            expect(form.get('videoId')).toBe('case:video');
+            expect(form.get('durationSeconds')).toBe('17');
+            expect(form.get('video').name).toBe('clip.mov');
+            sendVideo.mockRejectedValueOnce({ response: { status: 400, data: { code: 'REPORT_CLOSED' } } });
+            await flushQueuedVideos(reporterId, sendVideo);
+            expect(await listQueuedReports()).toEqual([]);
+        } finally {
+            storage.restore();
+        }
     });
 
     describe('phase-2 photo uploads', () => {

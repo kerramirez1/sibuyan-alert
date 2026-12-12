@@ -176,6 +176,10 @@ export const reportsAPI = {
             ...config.headers,
         },
     }),
+    uploadVideo: (id, formData) => api.post(`/reports/${id}/evidence-video`, formData, {
+        timeout: REPORT_SUBMIT_TIMEOUT_MS * 3,
+        headers: { 'Content-Type': 'multipart/form-data' },
+    }),
     uploadEvidence: (id, formData, config = {}) => api.post(`/reports/${id}/evidence`, formData, {
         ...config,
         headers: {

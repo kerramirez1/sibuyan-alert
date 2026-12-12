@@ -536,6 +536,7 @@ const ResponderIncidentInspector = ({
                 setEvidenceProgress((previous) => ({
                     // Never move backwards: a refetch may already be ahead.
                     evidenceCount: Math.max(received, previous?.evidenceCount ?? 0),
+                    videoPending: data.videoPending ?? previous?.videoPending,
                     evidenceExpected: Number.isFinite(expected) && expected > 0
                         ? expected
                         : (previous?.evidenceExpected ?? 0),
@@ -570,6 +571,7 @@ const ResponderIncidentInspector = ({
         return {
             ...report,
             evidenceCount: received,
+            videoPending: evidenceProgress.videoPending ?? report.videoPending,
             evidence: {
                 ...(report?.evidence && typeof report.evidence === 'object' ? report.evidence : {}),
                 evidenceCount: received,

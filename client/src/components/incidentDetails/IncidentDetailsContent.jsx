@@ -229,6 +229,7 @@ const IncidentDetailsContent = ({
             {visibility.showEvidence && (
                 <IncidentDetailsEvidenceSection
                     evidence={report.evidence}
+                    videoReport={visibility.isOperational || visibility.isOwner ? report : null}
                     images={visibility.isOperational || visibility.isOwner ? (report.images || []) : []}
                     evidenceCount={Number(report.evidenceCount ?? report.evidence?.evidenceCount ?? report.evidence?.count) || 0}
                     accessLevel={visibility.isOperational || visibility.isOwner ? 'original' : (report.evidence?.viewerAccess || 'redacted')}
@@ -240,6 +241,7 @@ const IncidentDetailsContent = ({
                         report.images?.length
                         || report.evidence?.items?.length
                         || report.evidenceCount
+                        || report.evidenceVideo?.url || report.videoExpected || report.videoPending
                         || Number(report.evidence?.pending) > 0
                     )}
                 />

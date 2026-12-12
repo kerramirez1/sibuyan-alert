@@ -3,6 +3,7 @@ import ProtectedEvidenceGallery from '../report/ProtectedEvidenceGallery';
 
 const IncidentDetailsEvidenceSection = ({
     images = [],
+    videoReport,
     evidence = null,
     evidenceCount = 0,
     accessLevel = null,
@@ -44,7 +45,8 @@ const IncidentDetailsEvidenceSection = ({
     // expected. While uploads are pending the record supports no such
     // claim, so the section falls through to show the "0 of N" title and
     // the pending notice instead.
-    if (totalCount === 0 && !isPending) {
+    const hasVideo = videoReport?.evidenceVideo?.url || videoReport?.videoExpected || videoReport?.videoPending;
+    if (totalCount === 0 && !isPending && !hasVideo) {
         return (
             <section className={className} aria-labelledby="incident-evidence-heading">
                 <h3
@@ -78,9 +80,10 @@ const IncidentDetailsEvidenceSection = ({
                     </p>
                 </div>
             )}
-            {totalCount > 0 ? (
+            {totalCount > 0 || hasVideo ? (
                 <ProtectedEvidenceGallery
                     images={images}
+                    videoReport={videoReport}
                     evidence={evidence}
                     accessLevel={accessLevel}
                     isOwner={isOwner}

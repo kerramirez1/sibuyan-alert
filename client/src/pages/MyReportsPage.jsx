@@ -443,6 +443,7 @@ function MyReportsPage() {
         // Defaulted so a consumer (or a test double) that predates the field
         // renders the list instead of crashing on Object.values(undefined).
         pendingPhotosByReport = {},
+        pendingVideos = 0,
     } = useOfflineReportSync();
     const requestedReportId = searchParams.get('report');
     const requestedStatus = searchParams.get('status');
@@ -488,6 +489,12 @@ function MyReportsPage() {
         () => Object.values(pendingPhotosByReport).reduce((sum, count) => sum + count, 0),
         [pendingPhotosByReport],
     );
+    const lastPendingVideos = useRef(pendingVideos);
+    useEffect(() => {
+        if (pendingVideos < lastPendingVideos.current) void fetchReports(true, { force: true });
+        lastPendingVideos.current = pendingVideos;
+    }, [pendingVideos, fetchReports]);
+
     const lastPendingPhotosRef = useRef(totalPendingPhotos);
     useEffect(() => {
         const previous = lastPendingPhotosRef.current;
@@ -649,7 +656,7 @@ function MyReportsPage() {
             const evidenceReportId = data?.reportId ?? data?.id ?? data?._id;
             if (evidenceReportId === null || evidenceReportId === undefined || evidenceReportId === '') return;
             if (selectedReportId && String(evidenceReportId) === String(selectedReportId)) {
-                fetchReports(true);
+                fetchReports(true, { force: Boolean(data?.hasVideo) });
             }
         });
 
@@ -1214,6 +1221,7 @@ function MyReportsPage() {
                                                         <ProtectedEvidenceGallery
                                                             images={Array.isArray(report?.images) ? report.images.filter(Boolean) : []}
                                                             evidence={getEvidenceFallback(report)}
+                                                            videoReport={report}
                                                             isOwner={true}
                                                             variant="stacked"
                                                             onViewImage={(item) => setViewerItem(item)}

@@ -3,6 +3,10 @@ import { promises as fs } from 'fs';
 import os from 'os';
 import path from 'path';
 import crypto from 'crypto';
+import { matchesVideoSignature, VIDEO_MAX_BYTES, VIDEO_MAX_MB, VIDEO_TYPES } from '../../shared/videoPolicy.mjs';
+
+const PHOTO_MAX_MB = 5;
+const PHOTO_MAX_BYTES = PHOTO_MAX_MB * 1024 * 1024;
 
 const IMAGE_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const IDENTITY_IMAGE_FIELDS = new Set(['idDocument', 'selfiePhoto']);
@@ -80,6 +84,7 @@ export const cleanupTempUploadFiles = async (files) => {
 
 const hasExpectedSignature = (buffer, mimetype) => {
     if (!buffer?.length) return false;
+    if (VIDEO_TYPES.includes(mimetype)) return matchesVideoSignature(buffer, mimetype);
 
     if (mimetype === 'image/jpeg') {
         return buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
@@ -191,7 +196,18 @@ export const validateUploadContent = async (req, res, next) => {
         for (const file of files) {
             // Disk-backed uploads are read transiently, one file at a time —
             // never held for the whole request.
-            const buffer = await readUploadBuffer(file);
+            let buffer;
+            if (file.path && VIDEO_TYPES.includes(file.mimetype)) {
+                const handle = await fs.open(file.path, 'r');
+                try {
+                    buffer = Buffer.alloc(8);
+                    await handle.read(buffer, 0, 8, 0);
+                } finally {
+                    await handle.close();
+                }
+            } else {
+                buffer = await readUploadBuffer(file);
+            }
             if (!hasExpectedSignature(buffer, file.mimetype)) {
                 // F4: disk temp files must not survive a rejected request.
                 await cleanupTempUploadFiles(files);
@@ -212,6 +228,7 @@ export const validateUploadContent = async (req, res, next) => {
 
         return next();
     } catch (error) {
+        await cleanupTempUploadFiles(collectRequestFiles(req));
         return next(error);
     }
 };
@@ -228,7 +245,7 @@ export const requireRegistrationVerificationImages = (req, res, next) => {
 
 export const uploadIdDocument = multer({
     storage: memoryStorage,
-    limits: { fileSize: 5 * 1024 * 1024, files: 2, fields: 20, parts: 25, fieldSize: 1024 * 1024 },
+    limits: { fileSize: PHOTO_MAX_BYTES, files: 2, fields: 20, parts: 25, fieldSize: 1024 * 1024 },
     fileFilter: createFileFilter(
         IMAGE_MIME_TYPES,
         'ID and selfie uploads must be JPEG, PNG, or WebP images'
@@ -240,7 +257,7 @@ export const uploadIdDocument = multer({
 
 export const uploadReportImages = multer({
     storage: evidenceDiskStorage,
-    limits: { fileSize: 5 * 1024 * 1024, files: 5, fields: 30, parts: 40, fieldSize: 2 * 1024 * 1024 },
+    limits: { fileSize: PHOTO_MAX_BYTES, files: 5, fields: 30, parts: 40, fieldSize: 2 * 1024 * 1024 },
     fileFilter: createFileFilter(
         IMAGE_MIME_TYPES,
         'Report evidence must be JPEG, PNG, or WebP images'
@@ -249,7 +266,7 @@ export const uploadReportImages = multer({
 
 export const uploadResolutionPhotos = multer({
     storage: evidenceDiskStorage,
-    limits: { fileSize: 5 * 1024 * 1024, files: 5, fields: 30, parts: 40, fieldSize: 2 * 1024 * 1024 },
+    limits: { fileSize: PHOTO_MAX_BYTES, files: 5, fields: 30, parts: 40, fieldSize: 2 * 1024 * 1024 },
     fileFilter: createFileFilter(
         IMAGE_MIME_TYPES,
         'Resolution photos must be JPEG, PNG, or WebP images'
@@ -258,7 +275,7 @@ export const uploadResolutionPhotos = multer({
 
 export const uploadRiskZonePhotos = multer({
     storage: memoryStorage,
-    limits: { fileSize: 5 * 1024 * 1024, files: 5, fields: 30, parts: 40, fieldSize: 2 * 1024 * 1024 },
+    limits: { fileSize: PHOTO_MAX_BYTES, files: 5, fields: 30, parts: 40, fieldSize: 2 * 1024 * 1024 },
     fileFilter: createFileFilter(
         IMAGE_MIME_TYPES,
         'Reference photos must be JPEG, PNG, or WebP images'
@@ -267,12 +284,20 @@ export const uploadRiskZonePhotos = multer({
 
 export const uploadAvatar = multer({
     storage: memoryStorage,
-    limits: { fileSize: 5 * 1024 * 1024, files: 1, fields: 20, parts: 25, fieldSize: 1024 * 1024 },
+    limits: { fileSize: PHOTO_MAX_BYTES, files: 1, fields: 20, parts: 25, fieldSize: 1024 * 1024 },
     fileFilter: createFileFilter(
         IMAGE_MIME_TYPES,
         'Avatar must be a JPEG, PNG, or WebP image'
     ),
 }).single('avatar');
+
+// Busboy signals LIMIT_FILE_SIZE at equality. Allow one sentinel byte so
+// an exactly 20 MiB video is accepted, with a strict check in the controller.
+export const uploadReportVideo = multer({
+    storage: evidenceDiskStorage,
+    limits: { fileSize: VIDEO_MAX_BYTES + 1, files: 1, fields: 2, parts: 4, fieldSize: 1024 },
+    fileFilter: createFileFilter(new Set(VIDEO_TYPES), 'Video must be MP4, WebM, or MOV'),
+}).single('video');
 
 export const handleMulterError = async (error, req, res, next) => {
     if (!error) return next();
@@ -285,7 +310,7 @@ export const handleMulterError = async (error, req, res, next) => {
 
     if (error instanceof multer.MulterError) {
         const messages = {
-            LIMIT_FILE_SIZE: 'Uploaded file is too large (maximum 5 MB)',
+            LIMIT_FILE_SIZE: `Uploaded file is too large (maximum ${error.field === 'video' ? VIDEO_MAX_MB : PHOTO_MAX_MB} MB)`,
             LIMIT_FILE_COUNT: 'Too many files were uploaded',
             LIMIT_UNEXPECTED_FILE: req.fileValidationError || 'Unexpected file or unsupported file type',
         };

@@ -1,4 +1,7 @@
 import Report from '../models/Report.js';
+import { FilePathSource } from 'mediabunny';
+import { inspectVideo } from '../../shared/evidenceVideo.mjs';
+import { validDuration, VIDEO_MAX_BYTES } from '../../shared/videoPolicy.mjs';
 import HighRiskZone from '../models/HighRiskZone.js';
 import mongoose from 'mongoose';
 import { promises as fs } from 'fs';
@@ -352,6 +355,10 @@ export const createReport = async (req, res) => {
                 .populate('municipality', 'name code');
 
             if (replayed) {
+                if (replayed.reporter && getEntityId(replayed.reporter) !== getEntityId(req.user)) {
+                    await cleanupTempUploadFiles(req.files);
+                    return res.status(409).json({ success: false, message: 'Report identifier unavailable' });
+                }
                 // F5: idempotent replay — the retried upload's temp files must
                 // not survive a request that stores nothing.
                 await cleanupTempUploadFiles(req.files);
@@ -560,6 +567,7 @@ export const createReport = async (req, res) => {
             casualties,
             images: uploadedImageUrls,
             evidenceExpected: expectedEvidenceCount,
+            videoExpected: req.body.videoExpected === 'true' || req.body.videoExpected === true,
             evidenceLastActivityAt: expectedEvidenceCount > 0 ? new Date() : null,
             status: 'pending',
             // Store location processing metadata
@@ -600,6 +608,7 @@ export const createReport = async (req, res) => {
                 priority: report.priority,
                 casualties: report.casualties,
                 responseEstimate,
+                videoPending: Boolean(report.videoExpected),
             };
 
             if (locationResult.municipalityName) {
@@ -744,6 +753,9 @@ export const createReport = async (req, res) => {
                     .populate('municipality', 'name code');
 
                 if (winner) {
+                    if (winner.reporter && getEntityId(winner.reporter) !== getEntityId(req.user)) {
+                        return res.status(409).json({ success: false, message: 'Report identifier unavailable' });
+                    }
                     return res.status(200).json({
                         success: true,
                         replayed: true,
@@ -1988,6 +2000,115 @@ export const recordReportView = async (req, res) => {
     }
 };
 
+const emitEvidenceUpdate = (req, report) => {
+    try {
+        const io = req.app.get('io');
+        if (!io) return;
+        const evidenceCount = report.images?.length || 0;
+        const photos = {
+            reportId: report._id,
+            evidenceCount,
+            evidenceExpected: report.evidenceExpected || 0,
+            evidencePending: Math.max(0, (report.evidenceExpected || 0) - evidenceCount),
+            municipality: report.municipalityName,
+        };
+        const hasVideo = Boolean(report.evidenceVideo?.url);
+        const payload = { ...photos, hasVideo, videoPending: Boolean(report.videoExpected && !hasVideo) };
+        if (report.municipalityName) {
+            io.to(`municipality_${report.municipalityName}`).emit('reportEvidenceUpdated', payload);
+        }
+        // Signed-in reporters receive status flags only, never a URL.
+        io.to('reporters').emit('reportEvidenceUpdated', payload);
+    } catch (error) {
+        console.warn('Evidence update delivery failed:', error?.message);
+    }
+};
+
+export const attachReportVideo = async (req, res) => {
+    const fail = (status, message, code) => res.status(status).json({ success: false, message, code });
+    const conflict = () => fail(409, 'This report already has a video.', 'VIDEO_ALREADY_ATTACHED');
+    const closed = () => fail(400, 'Cannot attach evidence to a closed or rejected report', 'REPORT_CLOSED');
+    const file = req.file;
+    try {
+        const { id } = req.params;
+        const videoId = typeof req.body?.videoId === 'string' ? req.body.videoId.trim() : '';
+        const declared = typeof req.body?.durationSeconds === 'string' ? Number(req.body.durationSeconds) : NaN;
+        if (!file || !file.size || file.size > VIDEO_MAX_BYTES || !videoId || videoId.length > 160 || !validDuration(declared)) {
+            return fail(400, 'Provide one video up to 20 MB, a video ID and a duration above 0 and up to 30 seconds.');
+        }
+        const report = await Report.findById(id);
+        if (!report) return fail(404, 'Incident report not found');
+        if (getEntityId(report.reporter) !== getEntityId(req.user)
+            && req.user.role !== 'admin' && !canViewOperationalReport(req.user, report)) {
+            return fail(403, 'Not authorized to attach evidence to this incident report');
+        }
+        if (['resolved', 'rejected'].includes(report.status)) return closed();
+
+        const [existing] = await getGridFsBucket().find({
+            'metadata.resourceId': report._id,
+            'metadata.category': 'report_evidence_video',
+            'metadata.videoId': videoId,
+        }).limit(1).toArray();
+        const existingUrl = existing && buildGridFsUrl(existing._id, existing.filename);
+        if (report.evidenceVideo?.url) {
+            if (report.evidenceVideo.url !== existingUrl) return conflict();
+            return res.json({ success: true, replayed: true, data: report.evidenceVideo });
+        }
+
+        let evidenceVideo;
+        if (existing) {
+            evidenceVideo = {
+                url: existingUrl, mimeType: existing.metadata.mimeType, sizeBytes: existing.length,
+                durationSeconds: existing.metadata.durationSeconds, uploadedAt: existing.metadata.uploadedAt,
+            };
+        } else {
+            // The declaration alone cannot enforce the limit on a direct POST.
+            let durationSeconds;
+            try {
+                ({ durationSeconds } = await inspectVideo(new FilePathSource(file.path), file.mimetype));
+            } catch {
+                return fail(400, 'Video is unreadable or missing a video track.');
+            }
+            if (!validDuration(durationSeconds)) return fail(400, 'Video must be 30 seconds or less.');
+            const [stored] = await uploadFilesToGridFS([file], {
+                category: 'report_evidence_video', visibility: 'private', ownerId: req.user._id,
+                resourceId: report._id, municipalityName: report.municipalityName, videoId, durationSeconds,
+            });
+            evidenceVideo = {
+                url: stored.url, mimeType: file.mimetype, sizeBytes: file.size, durationSeconds, uploadedAt: new Date(),
+            };
+        }
+
+        // Compare and set protects both the single slot and concurrent closure.
+        // On ambiguous DB failure leave the file for replay reconciliation or
+        // the orphan sweeper instead of deleting a possibly committed original.
+        const updated = await Report.findOneAndUpdate(
+            { _id: report._id, 'evidenceVideo.url': null, status: { $nin: ['resolved', 'rejected'] } },
+            { $set: { evidenceVideo } },
+            { new: true, runValidators: true },
+        );
+        if (!updated) {
+            const current = await Report.findById(id);
+            const linked = current?.evidenceVideo?.url;
+            if (linked !== evidenceVideo.url && !existing) await deleteGridFsFilesByUrls([evidenceVideo.url]);
+            if (!current) return fail(404, 'Incident report not found');
+            if (['resolved', 'rejected'].includes(current.status)) return closed();
+            if (linked !== evidenceVideo.url) {
+                const winner = await findGridFsFile(parseGridFsFileId(linked));
+                if (winner?.metadata?.videoId !== videoId) return conflict();
+            }
+            return res.json({ success: true, replayed: true, data: current.evidenceVideo });
+        }
+        emitEvidenceUpdate(req, updated);
+        return res.json({ success: true, replayed: Boolean(existing), data: updated.evidenceVideo });
+    } catch (error) {
+        console.error('Video attachment failed:', error?.name);
+        return fail(500, 'Could not attach the video. Please retry.');
+    } finally {
+        await cleanupTempUploadFiles([file]);
+    }
+};
+
 /**
  * @desc    Attach evidence photos to an existing incident report
  * @route   POST /api/reports/:id/evidence
@@ -2144,24 +2265,7 @@ export const attachReportEvidence = async (req, res) => {
             console.warn('Report populate warning after evidence attach:', popErr?.message);
         }
 
-        try {
-            const io = req.app.get('io');
-            if (io) {
-                const evidencePayload = {
-                    reportId: report._id,
-                    evidenceCount: report.images.length,
-                    evidenceExpected: report.evidenceExpected || 0,
-                    evidencePending: Math.max(0, (report.evidenceExpected || 0) - report.images.length),
-                    municipality: report.municipalityName,
-                };
-                if (report.municipalityName) {
-                    io.to(`municipality_${report.municipalityName}`).emit('reportEvidenceUpdated', evidencePayload);
-                }
-                io.to('reporters').emit('reportEvidenceUpdated', evidencePayload);
-            }
-        } catch (socketErr) {
-            console.warn('Socket emit warning after evidence attach:', socketErr?.message);
-        }
+        emitEvidenceUpdate(req, report);
 
         res.status(200).json({
             success: true,

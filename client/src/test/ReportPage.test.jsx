@@ -40,6 +40,14 @@ vi.mock('../services/api', () => ({
 
 vi.mock('react-hot-toast', () => ({ default: toastMock }));
 
+const videoMocks = vi.hoisted(() => ({ inspect: vi.fn(), trim: vi.fn() }));
+vi.mock('../../../shared/evidenceVideo.mjs', async original => ({
+    ...await original(), inspectVideo: videoMocks.inspect,
+}));
+vi.mock('../utils/evidenceVideo', async original => ({
+    ...await original(), trimVideo: videoMocks.trim,
+}));
+
 // The page stamps each stored copy with the filing reporter, so the queue can
 // only ever be delivered by that reporter's own session.
 vi.mock('../context/AuthContext', () => ({
@@ -957,6 +965,63 @@ describe('ReportPage workflow', () => {
                 deviceStorage = null;
             }
             setOnline(true);
+        });
+
+        const pick = async (durationSeconds, oversized = false) => {
+            deviceStorage = installIndexedDbMock();
+            renderPage();
+            await fillRequiredFields();
+            const file = new File(['0000ftyp', 'clip'], 'incident.mp4', { type: 'video/mp4' });
+            if (oversized) Object.defineProperty(file, 'size', { value: 21 * 1024 * 1024 });
+            videoMocks.inspect.mockResolvedValueOnce({ durationSeconds, hasAudio: true });
+            fireEvent.change(screen.getByLabelText('Choose evidence video'), { target: { files: [file] } });
+            return file;
+        };
+
+        test('long video opens trim and declining leaves no video bytes or declaration', async () => {
+            await pick(55, true);
+            expect(await screen.findByRole('heading', { name: 'Trim video' })).toBeInTheDocument();
+            expect(deviceStorage.storeData.size).toBe(0);
+            fireEvent.click(screen.getByRole('button', { name: 'Do not attach' }));
+            expect(screen.getByRole('button', { name: 'Choose video' })).toBeEnabled();
+            await submitForm();
+            await screen.findByText('My reports destination');
+            expect(createReportMock.mock.calls[0][0].has('videoExpected')).toBe(false);
+            expect(deviceStorage.storeData.size).toBe(0);
+        });
+
+        test('rejects a short oversized video before queueing', async () => {
+            await pick(30, true);
+            expect(await screen.findByText(/video exceeds 20 MB/i)).toBeInTheDocument();
+            expect(deviceStorage.storeData.size).toBe(0);
+            expect(screen.queryByLabelText('Attached video')).toBeNull();
+        });
+
+        test('only the selected cut is bound to the created report, never the long original', async () => {
+            vi.stubGlobal('VideoEncoder', class {});
+            vi.stubGlobal('VideoDecoder', class {});
+            const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+            try {
+                const original = await pick(52);
+                const slider = await screen.findByLabelText('Clip start');
+                fireEvent.change(slider, { target: { value: '8' } });
+                const clip = new File(['cut'], 'clip.webm', { type: 'video/webm' });
+                videoMocks.trim.mockResolvedValueOnce({ file: clip, durationSeconds: 30 });
+                fireEvent.click(screen.getByRole('button', { name: 'Cut and attach' }));
+                await screen.findByLabelText('Attached video');
+                expect(videoMocks.trim).toHaveBeenCalledWith(expect.objectContaining({ file: original }), 8, expect.anything(), expect.any(Function));
+                await submitForm();
+                await screen.findByText('My reports destination');
+                const form = createReportMock.mock.calls[0][0];
+                expect(form.get('videoExpected')).toBe('true');
+                expect(form.has('video')).toBe(false);
+                expect(Array.from(deviceStorage.storeData.values())).toEqual([
+                    expect.objectContaining({ kind: 'video', video: clip, durationSeconds: 30, reportId: 'report-1' }),
+                ]);
+            } finally {
+                pause.mockRestore();
+                vi.unstubAllGlobals();
+            }
         });
 
         test('stores the report before the request leaves and drops it once the server acknowledges', async () => {

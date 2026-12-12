@@ -44,7 +44,7 @@ export const sweepGridFsOrphans = async () => {
     const files = await bucket
         .find(
             { 'metadata.resourceId': { $ne: null } },
-            { projection: { 'metadata.resourceId': 1 } }
+            { projection: { 'metadata.resourceId': 1, 'metadata.category': 1, 'metadata.uploadedAt': 1 } }
         )
         .toArray();
 
@@ -66,27 +66,29 @@ export const sweepGridFsOrphans = async () => {
 
     const Report = mongoose.model('Report');
     const existing = await Report.find({ _id: { $in: resourceIds } })
-        .select('_id')
+        .select('_id evidenceVideo.url')
         .lean();
-    const existingIds = new Set(existing.map((report) => String(report._id)));
-    const orphanIds = resourceIds.filter((id) => !existingIds.has(String(id)));
+    const existingUrls = new Map(existing.map(report => [String(report._id), report.evidenceVideo?.url]));
 
     let deleted = 0;
-    for (const resourceId of orphanIds) {
-        const orphanFiles = await bucket.find({ 'metadata.resourceId': resourceId }).toArray();
-        for (const orphan of orphanFiles) {
-            // F2: never delete a file still inside the in-flight-upload grace
-            // window (or one with no usable timestamp).
-            if (!isOldEnoughToDelete(orphan)) continue;
-            try {
-                await bucket.delete(orphan._id);
-                deleted += 1;
-            } catch (error) {
-                console.warn(
-                    `GridFS orphan sweep: failed to delete ${orphan._id}:`,
-                    error?.message || error
-                );
-            }
+    for (const orphan of files) {
+        const id = toObjectIdOrNull(orphan.metadata?.resourceId);
+        if (!id) continue;
+        if (existingUrls.has(String(id))) {
+            if (orphan.metadata.category !== 'report_evidence_video') continue;
+            if (existingUrls.get(String(id))?.includes(`/api/files/${orphan._id}/`)) continue;
+        }
+        // F2: never delete a file still inside the in-flight-upload grace
+        // window (or one with no usable timestamp).
+        if (!isOldEnoughToDelete(orphan)) continue;
+        try {
+            await bucket.delete(orphan._id);
+            deleted += 1;
+        } catch (error) {
+            console.warn(
+                `GridFS orphan sweep: failed to delete ${orphan._id}:`,
+                error?.message || error
+            );
         }
     }
 

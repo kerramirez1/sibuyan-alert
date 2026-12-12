@@ -2,6 +2,7 @@ import express from 'express';
 import {
     createReport,
     attachReportEvidence,
+    attachReportVideo,
     getReports,
     getReportById,
     getMyReports,
@@ -20,7 +21,7 @@ import {
 } from '../controllers/reportController.js';
 import { protect, optionalAuth } from '../middleware/auth.js';
 import { requireVerifiedReporter, blockOrdinaryUsers, requireEvidenceContributor } from '../middleware/roleCheck.js';
-import { uploadReportImages, handleMulterError, validateUploadContent } from '../middleware/upload.js';
+import { uploadReportImages, uploadReportVideo, handleMulterError, validateUploadContent } from '../middleware/upload.js';
 import { validateCreateReport, validateMongoIdParam } from '../middleware/validate.js';
 import { locationLookupLimiter, reportCreationLimiter, reportEvidenceLimiter, viewLimiter, searchLimiter } from '../middleware/rateLimiter.js';
 
@@ -65,6 +66,18 @@ router.post(
     handleMulterError,
     validateUploadContent,
     attachReportEvidence
+);
+
+router.post(
+    '/:id/evidence-video',
+    protect,
+    requireEvidenceContributor,
+    validateMongoIdParam,
+    reportEvidenceLimiter,
+    uploadReportVideo,
+    handleMulterError,
+    validateUploadContent,
+    attachReportVideo
 );
 
 // Single report: public can view verified/responding, private for pending/rejected

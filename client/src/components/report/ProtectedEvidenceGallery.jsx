@@ -10,6 +10,7 @@ import {
     getCachedBlobUrl,
 } from '../../utils/blobCache';
 import ImageViewer from '../ui/ImageViewer';
+import { resolveAssetUrl } from '../../utils/assets';
 import { SkeletonThumbnail } from '../ui/Skeleton';
 
 const EvidenceThumbnail = ({
@@ -396,6 +397,7 @@ const StackedEvidenceDeck = ({
 };
 
 const ProtectedEvidenceGallery = ({
+    videoReport,
     images = [],
     evidence = null,
     accessLevel = null,
@@ -464,7 +466,12 @@ const ProtectedEvidenceGallery = ({
     const isCompact = compact || variant === 'compact';
     const effectiveThumbnailSize = size || thumbnailSize || (variant === 'compact' ? 'sm' : 'sm');
 
+    const showVideo = !isResolution && (isOwner || isOperational) && videoReport?.detailAccess !== 'public'
+        && (videoReport?.evidenceVideo?.url || videoReport?.videoExpected || videoReport?.videoPending);
+    const player = showVideo ? <PrivateVideo key={videoReport.evidenceVideo?.url} report={videoReport} /> : null;
+
     if (!rawList.length) {
+        if (player) return player;
         return (
             <div className="flex items-center gap-2 rounded-lg border border-gray-200/90 bg-gray-50/60 p-3 text-xs text-gray-500 dark:border-white/10 dark:bg-white/[0.02] dark:text-gray-400">
                 <HiOutlinePhotograph className="h-4 w-4 shrink-0 opacity-60" aria-hidden="true" />
@@ -517,6 +524,7 @@ const ProtectedEvidenceGallery = ({
                     </p>
                 )}
 
+                {player}
                 {!onViewImage && (
                     <ImageViewer
                         isOpen={Boolean(viewer)}
@@ -561,6 +569,7 @@ const ProtectedEvidenceGallery = ({
                 </p>
             )}
 
+            {player}
             {!onViewImage && (
                 <ImageViewer
                     isOpen={Boolean(viewer)}
@@ -570,6 +579,30 @@ const ProtectedEvidenceGallery = ({
                     originalNoun={originalNoun}
                 />
             )}
+        </div>
+    );
+};
+
+const PrivateVideo = ({ report }) => {
+    const [failed, setFailed] = useState(false);
+    const path = report.evidenceVideo?.url;
+    if (!path) {
+        const closed = ['resolved', 'rejected'].includes(report.status);
+        return <p role="status" className="py-2 text-xs text-[var(--text-secondary)]">
+            {closed ? 'Video not received.' : 'Private video pending upload.'}
+        </p>;
+    }
+    if (!/^\/api\/files\/[a-f0-9]{24}(?:\/[\w.()-]+)?$/i.test(path)) return null;
+    const src = resolveAssetUrl(path);
+    return (
+        <div className="w-full min-w-0 space-y-2 pt-2 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-semibold">Private video</span>
+                <a className="underline underline-offset-2" href={src} download>Download video</a>
+            </div>
+            <video src={src} aria-label="Private video evidence" className="max-h-72 w-full rounded-lg bg-black"
+                controls playsInline preload="metadata" onError={() => setFailed(true)} />
+            {failed && <p role="status">Playback unavailable. Download the video to open it in another player.</p>}
         </div>
     );
 };
