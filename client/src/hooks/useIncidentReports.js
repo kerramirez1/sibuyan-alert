@@ -306,27 +306,53 @@ const useIncidentReports = ({ subscribe, role, responderView = 'all', initialSta
             refreshRef.current({ silent: true });
         });
 
-        const unsubTransferAcknowledged = subscribe('reportTransferAcknowledged', (data) => {
+        const unsubTransferRequested = subscribe('transferRequested', (data) => {
             patchReport(data?.id, (report) => {
-                const history = Array.isArray(report?.transferHistory) ? report.transferHistory.filter(Boolean) : [];
-                const targetTransferId = data?.transferId != null ? String(data.transferId) : '';
+                const entry = {
+                    fromMunicipalityName: data?.fromMunicipalityName,
+                    toMunicipalityName: data?.toMunicipalityName,
+                    decision: data?.decision || 'pending',
+                };
+                const hasHistory = Array.isArray(report?.transferHistory);
+                const hasTrail = Array.isArray(report?.transferTrail);
                 return {
                     ...report,
-                    transferHistory: history.map((transfer, index) => {
-                        const transferId = (transfer?._id || transfer?.id)?.toString?.();
-                        const isTarget = targetTransferId
-                            ? transferId === targetTransferId
-                            : index === history.length - 1;
-                        return isTarget
-                            ? {
-                                ...transfer,
-                                acknowledgedBy: data?.acknowledgedBy,
-                                acknowledgedAt: data?.acknowledgedAt,
-                            }
-                            : transfer;
-                    }),
+                    ...(data?.status ? { status: data.status } : {}),
+                    ...(data?.municipalityName ? { municipalityName: data.municipalityName } : {}),
+                    ...(hasHistory ? { transferHistory: [...report.transferHistory.filter(Boolean), entry] } : {}),
+                    ...(hasTrail ? { transferTrail: [...report.transferTrail.filter(Boolean), entry] } : {}),
                 };
             });
+            clearQueryCache('incident-queue:');
+            refreshRef.current({ silent: true });
+        });
+
+        const unsubTransferDecided = subscribe('transferDecided', (data) => {
+            patchReport(data?.id, (report) => {
+                const updateLatest = (list) => {
+                    const items = Array.isArray(list) ? list.filter(Boolean) : [];
+                    if (items.length === 0) return items;
+                    return items.map((transfer, index) => (
+                        index === items.length - 1
+                            ? {
+                                ...transfer,
+                                decision: data?.decision || transfer.decision,
+                                ...(data?.decisionReason !== undefined ? { decisionReason: data.decisionReason } : {}),
+                                ...(data?.decidedAt !== undefined ? { decidedAt: data.decidedAt } : {}),
+                            }
+                            : transfer
+                    ));
+                };
+                return {
+                    ...report,
+                    ...(data?.status ? { status: data.status } : {}),
+                    ...(data?.municipalityName ? { municipalityName: data.municipalityName } : {}),
+                    ...(Array.isArray(report?.transferHistory) ? { transferHistory: updateLatest(report.transferHistory) } : {}),
+                    ...(Array.isArray(report?.transferTrail) ? { transferTrail: updateLatest(report.transferTrail) } : {}),
+                };
+            });
+            clearQueryCache('incident-queue:');
+            refreshRef.current({ silent: true });
         });
 
         const unsubReporterUpdate = subscribe('reportUpdatedByReporter', (data) => {
@@ -349,7 +375,8 @@ const useIncidentReports = ({ subscribe, role, responderView = 'all', initialSta
             unsubDelete();
             unsubTransferred();
             unsubTransferredAlert();
-            unsubTransferAcknowledged();
+            unsubTransferRequested();
+            unsubTransferDecided();
             unsubReporterUpdate();
         };
     }, [patchReport, removeReport, subscribe]);

@@ -17,6 +17,7 @@ import {
     getIncidentDate,
     getLatestTransfer,
     getSelfDispatchWaitMs,
+    getTransferDecision,
     hasReportedCasualties,
     INCIDENT_STATUS,
     isAssignedResponder,
@@ -27,9 +28,11 @@ import {
 import useNow from '../../hooks/useNow';
 import { getReportUpdateMeta } from '../../utils/notificationNavigation';
 import { getTransferOrigin } from '../../utils/incidentDetails';
+import { normalizeMunicipalityKey } from '../../utils/safeCollection';
 import { getReportIncidentTypeLabel } from '../../config/incidentTypes';
 import { INCIDENT_CATEGORIES } from '../report/reportConfig';
 import { getMapStatusDot } from '../../config/mapVisuals';
+import Modal from '../ui/Modal';
 import { Skeleton, SkeletonButton } from '../ui/Skeleton';
 
 // Erroneous future incident times (beyond clock-skew tolerance) render as an
@@ -56,24 +59,55 @@ export const IncidentStatusBadge = ({ status }) => (
 );
 
 /**
- * Whether the receiving office has taken a transfer up.
+ * Current decision state of the latest transfer on an incident.
  *
- * Laid out inline rather than as a block of its own: provenance and
- * acknowledgement are two halves of one fact about one transfer, so they belong
- * on one line. Stacked, every transferred row in the queue spent a second line
- * saying something its reader already had to read together anyway.
+ * Strictly achromatic (`text-gray-*` / `bg-gray-*` / `border-gray-*`): hue is
+ * reserved for severity only. Legacy entries without a `decision` field are
+ * treated as `'approved'`.
  */
-const TransferAcknowledgmentState = ({ report, neutral = false }) => {
+export const TransferDecisionBadge = ({ report, user = null }) => {
     const transfer = getLatestTransfer(report);
     if (!transfer) return null;
 
-    const acknowledged = Boolean(transfer.acknowledgedAt);
-    const Icon = acknowledged ? HiOutlineCheckCircle : HiOutlineClock;
+    const decision = getTransferDecision(transfer);
+    const viewerKey = normalizeMunicipalityKey(user?.assignedMunicipality);
+    const targetName = transfer?.toMunicipalityName || '';
+    const originName = transfer?.fromMunicipalityName || '';
+    const isTargetViewer = Boolean(viewerKey) && normalizeMunicipalityKey(targetName) === viewerKey;
+    const isOriginViewer = Boolean(viewerKey) && (
+        normalizeMunicipalityKey(originName) === viewerKey
+        || normalizeMunicipalityKey(report?.municipalityName) === viewerKey
+    );
+
+    if (decision === 'pending') {
+        const pendingLabel = isTargetViewer
+            ? (originName ? `Transfer request from ${originName}` : 'Transfer request')
+            : isOriginViewer
+                ? (targetName ? `Awaiting approval from ${targetName}` : 'Awaiting approval')
+                : 'Awaiting approval';
+
+        return (
+            <span className="inline-flex shrink-0 items-center gap-1.5 rounded border border-gray-300 bg-gray-50 px-2 py-0.5 text-[11px] font-medium text-gray-700 dark:border-gray-600 dark:bg-gray-800/60 dark:text-gray-300">
+                <HiOutlineClock className="h-3.5 w-3.5 shrink-0 text-gray-500 dark:text-gray-400" aria-hidden="true" />
+                <span>{pendingLabel}</span>
+            </span>
+        );
+    }
+
+    if (decision === 'disapproved' || decision === 'cancelled') {
+        const label = decision === 'disapproved' ? 'Transfer disapproved' : 'Transfer cancelled';
+        return (
+            <span className="inline-flex shrink-0 items-center gap-1.5 rounded border border-gray-300 bg-gray-50 px-2 py-0.5 text-[11px] font-medium text-gray-700 dark:border-gray-600 dark:bg-gray-800/60 dark:text-gray-300">
+                <HiOutlineXCircle className="h-3.5 w-3.5 shrink-0 text-gray-500 dark:text-gray-400" aria-hidden="true" />
+                <span>{label}</span>
+            </span>
+        );
+    }
 
     return (
-        <span className={`inline-flex items-center gap-1.5 text-xs font-medium ${neutral ? 'text-gray-500 dark:text-gray-400' : acknowledged ? 'text-emerald-700' : 'text-amber-700'}`}>
-            <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span>{acknowledged ? 'Transfer acknowledged' : 'Awaiting acknowledgment'}</span>
+        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-gray-600 dark:text-gray-300">
+            <HiOutlineCheckCircle className="h-3.5 w-3.5 shrink-0 text-gray-500 dark:text-gray-400" aria-hidden="true" />
+            <span>Transfer approved</span>
         </span>
     );
 };
@@ -123,14 +157,34 @@ export const IncidentActionButtons = ({ report, user, actions, onInspect, compac
                     compact={compact}
                 />
             )}
-            {capabilities.canAcknowledgeTransfer && (
+            {capabilities.canApproveTransfer && (
                 <ActionButton
-                    label="Acknowledge transfer"
+                    label="Approve"
                     icon={HiOutlineCheckCircle}
-                    onClick={() => actions.acknowledgeTransfer(report)}
-                    tone="violet"
+                    onClick={() => actions.approveTransfer(report)}
+                    tone="success"
                     compact={compact}
-                    disabled={actions.acknowledgeLoadingId === report?._id}
+                    disabled={actions.transferDecisionLoadingId === report?._id}
+                />
+            )}
+            {capabilities.canDisapproveTransfer && (
+                <ActionButton
+                    label="Disapprove"
+                    icon={HiOutlineXCircle}
+                    onClick={() => actions.disapproveTransfer(report)}
+                    tone="danger"
+                    compact={compact}
+                    disabled={actions.transferDecisionLoadingId === report?._id}
+                />
+            )}
+            {capabilities.canCancelTransfer && (
+                <ActionButton
+                    label="Cancel request"
+                    icon={HiOutlineXCircle}
+                    onClick={() => actions.cancelTransfer(report)}
+                    tone="neutral"
+                    compact={compact}
+                    disabled={actions.transferDecisionLoadingId === report?._id}
                 />
             )}
             {capabilities.canRespond && (
@@ -305,8 +359,10 @@ const getResponderAssignment = (report) => {
 const SecondaryActionButton = ({ label, ariaLabel, tone, onClick, disabled = false, className = '' }) => {
     const tones = {
         verify: 'border-blue-300 text-blue-800 hover:bg-blue-50 dark:border-blue-900/60 dark:text-blue-300 dark:hover:bg-blue-950/40',
+        approve: 'border-emerald-300 text-emerald-800 hover:bg-emerald-50 dark:border-emerald-900/60 dark:text-emerald-300 dark:hover:bg-emerald-950/40',
         reject: 'border-red-300 text-red-700 hover:bg-red-50 dark:border-red-900/60 dark:text-red-300 dark:hover:bg-red-950/40',
         transfer: 'border-violet-300 text-violet-700 hover:bg-violet-50 dark:border-violet-900/60 dark:text-violet-300 dark:hover:bg-violet-950/40',
+        neutral: 'border-gray-300 text-gray-700 hover:bg-gray-50 dark:border-white/15 dark:text-gray-300 dark:hover:bg-white/5',
     };
 
     return (
@@ -356,7 +412,9 @@ const AdminIncidentActions = ({ report, user, actions, onInspect, isSelected = f
     const capabilities = getIncidentCapabilities(user, report);
     const hasWorkingAction = capabilities.canVerify
         || capabilities.canReject
-        || capabilities.canAcknowledgeTransfer
+        || capabilities.canApproveTransfer
+        || capabilities.canDisapproveTransfer
+        || capabilities.canCancelTransfer
         || capabilities.canTransfer
         || capabilities.canDismiss;
 
@@ -384,13 +442,31 @@ const AdminIncidentActions = ({ report, user, actions, onInspect, isSelected = f
                         className="flex-1 sm:flex-none"
                     />
                 )}
-                {capabilities.canAcknowledgeTransfer && (
+                {capabilities.canApproveTransfer && (
                     <SecondaryActionButton
-                        label="Acknowledge"
-                        ariaLabel="Acknowledge transfer"
-                        tone="transfer"
-                        onClick={() => actions.acknowledgeTransfer(report)}
-                        disabled={actions.acknowledgeLoadingId === report?._id}
+                        label="Approve"
+                        ariaLabel="Approve transfer"
+                        tone="approve"
+                        onClick={() => actions.approveTransfer(report)}
+                        disabled={actions.transferDecisionLoadingId === report?._id}
+                    />
+                )}
+                {capabilities.canDisapproveTransfer && (
+                    <SecondaryActionButton
+                        label="Disapprove"
+                        ariaLabel="Disapprove transfer"
+                        tone="reject"
+                        onClick={() => actions.disapproveTransfer(report)}
+                        disabled={actions.transferDecisionLoadingId === report?._id}
+                    />
+                )}
+                {capabilities.canCancelTransfer && (
+                    <SecondaryActionButton
+                        label="Cancel request"
+                        ariaLabel="Cancel transfer request"
+                        tone="neutral"
+                        onClick={() => actions.cancelTransfer(report)}
+                        disabled={actions.transferDecisionLoadingId === report?._id}
                     />
                 )}
                 {capabilities.canTransfer && (
@@ -524,7 +600,7 @@ const IncidentListRow = ({ report, user = null, isSelected = false, actionSlot }
     // legacy categories omit the badge rather than guess.
     const categoryKey = typeof safeReport.incidentCategory === 'string' ? safeReport.incidentCategory : '';
     const categoryShortLabel = INCIDENT_CATEGORIES[categoryKey] ? categoryKey.toUpperCase() : '';
-    // Acknowledged transfers keep their downstream status (e.g. responding),
+    // Approved transfers keep their downstream status (e.g. responding),
     // so provenance needs its own line — the status badge alone can't show it.
     // Origin viewers read "to", everyone else reads "from".
     // Read once: the row needs to know both whether there is a transfer, and what
@@ -612,7 +688,7 @@ const IncidentListRow = ({ report, user = null, isSelected = false, actionSlot }
                 </p>
             </div>
 
-            {/* Provenance and acknowledgement, on one line. `flex-wrap` is what
+            {/* Provenance and transfer decision state, on one line. `flex-wrap` is what
                 keeps that true down to a phone: the pair drops to a second line
                 only when the row genuinely cannot hold it. */}
             {(latestTransfer || transferLine) && (
@@ -620,7 +696,7 @@ const IncidentListRow = ({ report, user = null, isSelected = false, actionSlot }
                     data-transfer-summary="true"
                     className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-5"
                 >
-                    {latestTransfer && <TransferAcknowledgmentState report={safeReport} neutral />}
+                    {latestTransfer && <TransferDecisionBadge report={safeReport} user={user} />}
                     {latestTransfer && transferLine && (
                         <span className="text-gray-300 dark:text-gray-700" aria-hidden="true">&middot;</span>
                     )}
@@ -740,6 +816,83 @@ const IncidentPagination = ({ pagination, onPageChange }) => {
     );
 };
 
+const DisapproveTransferModal = ({ actions, selectedReportId }) => {
+    const disapproveDialog = actions?.disapproveDialog || null;
+    const disapproveReportId = disapproveDialog?.report?._id ? String(disapproveDialog.report._id) : '';
+    const isOpen = Boolean(
+        disapproveDialog?.open
+        && (!selectedReportId || disapproveReportId !== String(selectedReportId)),
+    );
+    const reason = disapproveDialog?.reason || '';
+    const trimmedLength = reason.trim().length;
+    const isInvalid = trimmedLength < 10 || trimmedLength > 1000;
+    const latestTransfer = getLatestTransfer(disapproveDialog?.report);
+
+    return (
+        <Modal
+            isOpen={isOpen}
+            onClose={() => actions?.closeDisapprove?.()}
+            title="Disapprove transfer request"
+            size="md"
+        >
+            <div className="mb-4 rounded-lg border border-gray-200 bg-gray-50 p-3 dark:border-white/10 dark:bg-white/5">
+                <p className="text-sm font-semibold text-gray-900 dark:text-white">
+                    {disapproveDialog?.report?.address || 'Incident report'}
+                </p>
+                {latestTransfer?.fromMunicipalityName && (
+                    <p className="mt-1 text-xs text-gray-600 dark:text-gray-300">
+                        Transfer request from {latestTransfer.fromMunicipalityName}
+                    </p>
+                )}
+            </div>
+            <label htmlFor="queue-disapprove-reason" className="block">
+                <span className="text-sm font-semibold text-gray-800 dark:text-gray-200">
+                    Disapproval reason <span className="text-red-500">*</span>
+                </span>
+                <textarea
+                    id="queue-disapprove-reason"
+                    value={reason}
+                    onChange={(event) => actions?.setDisapproveDialog?.((prev) => ({ ...prev, reason: event.target.value }))}
+                    rows={4}
+                    minLength={10}
+                    maxLength={1000}
+                    required
+                    placeholder="Explain why this transfer request cannot be accepted (10–1000 characters)"
+                    className="mt-2 w-full resize-none rounded-lg border border-gray-300 bg-white p-3 text-sm text-gray-900 placeholder:text-gray-400 focus:border-red-500 focus:outline-none focus:ring-2 focus:ring-red-100 dark:border-white/10 dark:bg-[#07130e] dark:text-white"
+                />
+            </label>
+            <p className={`mt-1.5 text-xs ${trimmedLength > 0 && isInvalid ? 'text-red-600 dark:text-red-400' : 'text-gray-500 dark:text-gray-400'}`}>
+                Minimum 10 characters · {trimmedLength}/1000
+            </p>
+            <div className="mt-5 grid grid-cols-1 gap-2 min-[360px]:grid-cols-2">
+                <button
+                    type="button"
+                    onClick={() => actions?.closeDisapprove?.()}
+                    disabled={actions?.disapproveLoading}
+                    className="inline-flex min-h-11 w-full items-center justify-center rounded-lg border border-gray-200 bg-white px-3 text-sm font-semibold text-gray-700 hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-brand-500 disabled:opacity-50 dark:border-white/10 dark:bg-white/5 dark:text-gray-200"
+                >
+                    Cancel
+                </button>
+                <button
+                    type="button"
+                    onClick={() => actions?.confirmDisapproveTransfer?.()}
+                    disabled={isInvalid || actions?.disapproveLoading}
+                    className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg bg-red-700 px-3 text-sm font-semibold text-white hover:bg-red-800 focus:outline-none focus:ring-2 focus:ring-red-500 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                    {actions?.disapproveLoading ? (
+                        <>
+                            <span className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" aria-hidden="true" />
+                            <span>Disapproving...</span>
+                        </>
+                    ) : (
+                        <span>Confirm disapproval</span>
+                    )}
+                </button>
+            </div>
+        </Modal>
+    );
+};
+
 const IncidentQueue = ({
     reports,
     loading,
@@ -796,23 +949,26 @@ const IncidentQueue = ({
     const safeReports = (Array.isArray(reports) ? reports.filter(Boolean) : []);
 
     return (
-        <section aria-label="Incident queue">
-            <ul aria-label={isResponder ? "Responder incident list" : "Admin incident list"} className="surface-panel divide-y divide-[var(--border)] overflow-hidden">
-                {safeReports.map((report, index) => (
-                    <li key={report?._id ?? index}>
-                        <RowComponent
-                            report={report}
-                            user={user}
-                            actions={actions}
-                            onInspect={onInspect}
-                            isSelected={String(report?._id) === String(selectedReportId)}
-                        />
-                    </li>
-                ))}
-            </ul>
+        <>
+            <section aria-label="Incident queue">
+                <ul aria-label={isResponder ? "Responder incident list" : "Admin incident list"} className="surface-panel divide-y divide-[var(--border)] overflow-hidden">
+                    {safeReports.map((report, index) => (
+                        <li key={report?._id ?? index}>
+                            <RowComponent
+                                report={report}
+                                user={user}
+                                actions={actions}
+                                onInspect={onInspect}
+                                isSelected={String(report?._id) === String(selectedReportId)}
+                            />
+                        </li>
+                    ))}
+                </ul>
 
-            <IncidentPagination pagination={pagination} onPageChange={onPageChange} lightweight />
-        </section>
+                <IncidentPagination pagination={pagination} onPageChange={onPageChange} lightweight />
+            </section>
+            <DisapproveTransferModal actions={actions} selectedReportId={selectedReportId} />
+        </>
     );
 };
 

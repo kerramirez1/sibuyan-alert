@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => ({
     respondToReport: vi.fn(),
     resolveReport: vi.fn(),
     transferReport: vi.fn(),
-    acknowledgeTransfer: vi.fn(),
+    decideTransfer: vi.fn(),
     deleteReport: vi.fn(),
     dismissReport: vi.fn(),
     getMunicipalities: vi.fn(),
@@ -46,7 +46,7 @@ vi.mock('../services/api', () => ({
         respondToReport: mocks.respondToReport,
         resolveReport: mocks.resolveReport,
         transferReport: mocks.transferReport,
-        acknowledgeTransfer: mocks.acknowledgeTransfer,
+        decideTransfer: mocks.decideTransfer,
         deleteReport: mocks.deleteReport,
         dismissReport: mocks.dismissReport,
     },
@@ -131,7 +131,7 @@ describe('AdminReportsPage operational queue', () => {
             mocks.respondToReport,
             mocks.resolveReport,
             mocks.transferReport,
-            mocks.acknowledgeTransfer,
+            mocks.decideTransfer,
             mocks.deleteReport,
             mocks.dismissReport,
             mocks.getMunicipalities,
@@ -153,8 +153,8 @@ describe('AdminReportsPage operational queue', () => {
         mocks.verifyReport.mockResolvedValue({ data: { data: { status: 'verified' } } });
         mocks.respondToReport.mockResolvedValue({ data: { message: 'Response started', data: { status: 'responding' } } });
         mocks.resolveReport.mockResolvedValue({ data: { message: 'Incident resolved', data: { status: 'resolved' } } });
-        mocks.transferReport.mockResolvedValue({ data: { message: 'Incident transferred', data: { status: 'transferred' } } });
-        mocks.acknowledgeTransfer.mockResolvedValue({ data: { message: 'Transfer acknowledged', data: { status: 'transferred' } } });
+        mocks.transferReport.mockResolvedValue({ data: { message: 'Transfer request sent to Magdiwang. Awaiting approval.', data: { status: 'verified' } } });
+        mocks.decideTransfer.mockResolvedValue({ data: { message: 'Transfer request approved.', data: { status: 'transferred' } } });
         mocks.deleteReport.mockResolvedValue({ data: { success: true } });
         mocks.dismissReport.mockResolvedValue({ data: { success: true, message: 'Report removed from your queue' } });
         mocks.getMunicipalities.mockResolvedValue({ data: { data: [] } });
@@ -341,25 +341,27 @@ describe('AdminReportsPage operational queue', () => {
     });
 
     test('applies lifecycle socket updates and unsubscribes on unmount', async () => {
-        const transferredReport = createReport({
+        const pendingTransferReport = createReport({
             _id: 'report-2',
             address: 'Transferred boundary incident',
-            status: 'transferred',
+            status: 'verified',
+            municipalityName: 'Magdiwang',
             transferHistory: [{
                 _id: 'transfer-1',
                 fromMunicipalityName: 'Magdiwang',
                 toMunicipalityName: 'Cajidiocan',
+                decision: 'pending',
                 transferredAt: '2026-07-17T08:08:00.000Z',
                 acknowledgedAt: null,
             }],
         });
         mocks.getReports.mockResolvedValue(apiResponse([
             createReport({ status: 'verified' }),
-            transferredReport,
+            pendingTransferReport,
         ]));
         const { unmount } = renderPage();
         await screen.findAllByText('Poblacion coastal road');
-        expect(screen.getAllByText('Transferred').length).toBeGreaterThan(0);
+        expect(screen.getAllByText('Transfer request from Magdiwang').length).toBeGreaterThan(0);
 
         act(() => {
             mocks.callbacks.reportResponded({
@@ -387,14 +389,17 @@ describe('AdminReportsPage operational queue', () => {
         expect(screen.getAllByText('Resolved').length).toBeGreaterThan(0);
 
         act(() => {
-            mocks.callbacks.reportTransferAcknowledged({
+            mocks.callbacks.transferDecided({
                 id: 'report-2',
-                transferId: 'transfer-1',
-                acknowledgedAt: '2026-07-17T08:15:00.000Z',
-                acknowledgedBy: { _id: 'admin-1', name: 'Cajidiocan Admin' },
+                status: 'transferred',
+                municipalityName: 'Cajidiocan',
+                fromMunicipalityName: 'Magdiwang',
+                toMunicipalityName: 'Cajidiocan',
+                decision: 'approved',
             });
         });
-        expect(screen.getAllByText('Transfer acknowledged').length).toBeGreaterThan(0);
+        expect(screen.getAllByText('Transfer approved').length).toBeGreaterThan(0);
+        expect(screen.getAllByText('Transferred').length).toBeGreaterThan(0);
 
         expect(Object.keys(mocks.callbacks)).toEqual(expect.arrayContaining([
             'reportResponded',
@@ -404,7 +409,8 @@ describe('AdminReportsPage operational queue', () => {
             'reportRejectedUpdate',
             'reportDeleted',
             'reportTransferred',
-            'reportTransferAcknowledged',
+            'transferRequested',
+            'transferDecided',
             'reportUpdatedByReporter',
         ]));
 
@@ -979,9 +985,10 @@ describe('AdminReportsPage operational queue', () => {
         }));
     });
 
-    test('lets only the current target municipal admin acknowledge the latest transfer', async () => {
-        const transferredReport = createReport({
-            status: 'transferred',
+    test('lets the target municipal admin approve a pending transfer request with achromatic badge', async () => {
+        const pendingTransferReport = createReport({
+            status: 'verified',
+            municipalityName: 'Magdiwang',
             transferHistory: [{
                 _id: 'transfer-1',
                 fromMunicipalityName: 'Magdiwang',
@@ -989,54 +996,186 @@ describe('AdminReportsPage operational queue', () => {
                 reason: 'The incident coordinates are inside Cajidiocan.',
                 transferredBy: { _id: 'source-admin', name: 'Magdiwang Admin' },
                 transferredAt: '2026-07-17T08:08:00.000Z',
+                decision: 'pending',
                 acknowledgedAt: null,
             }],
         });
-        const acknowledgedReport = {
-            ...transferredReport,
+        const approvedReport = {
+            ...pendingTransferReport,
+            status: 'transferred',
+            municipalityName: 'Cajidiocan',
+            originalMunicipalityName: 'Magdiwang',
             transferHistory: [{
-                ...transferredReport.transferHistory[0],
+                ...pendingTransferReport.transferHistory[0],
+                decision: 'approved',
+                decidedAt: '2026-07-17T08:15:00.000Z',
+                decidedBy: { _id: 'admin-1', name: 'Cajidiocan Admin' },
                 acknowledgedAt: '2026-07-17T08:15:00.000Z',
                 acknowledgedBy: { _id: 'admin-1', name: 'Cajidiocan Admin' },
             }],
         };
         mocks.getReports
-            .mockResolvedValueOnce(apiResponse([transferredReport]))
-            .mockResolvedValue(apiResponse([acknowledgedReport]));
-        mocks.acknowledgeTransfer.mockResolvedValue({
+            .mockResolvedValueOnce(apiResponse([pendingTransferReport]))
+            .mockResolvedValue(apiResponse([approvedReport]));
+        mocks.decideTransfer.mockResolvedValue({
             data: {
-                message: 'Transfer acknowledged successfully',
-                data: acknowledgedReport,
+                message: 'Transfer request approved. Incident assigned to Cajidiocan.',
+                data: approvedReport,
             },
         });
 
         renderPage();
         await screen.findAllByText('Poblacion coastal road');
 
-        expect(screen.getAllByText('Awaiting acknowledgment').length).toBeGreaterThan(0);
+        const requestBadgeLabel = screen.getByText('Transfer request from Magdiwang');
+        expect(requestBadgeLabel).toBeInTheDocument();
+        expect(requestBadgeLabel.parentElement).toHaveClass('border-gray-300', 'bg-gray-50', 'text-gray-700');
+
+        const approveButton = screen.getByRole('button', { name: 'Approve transfer' });
+        const disapproveButton = screen.getByRole('button', { name: 'Disapprove transfer' });
+        expect(approveButton).toHaveTextContent('Approve');
+        expect(disapproveButton).toHaveTextContent('Disapprove');
+        expect(screen.queryByRole('button', { name: 'Cancel transfer request' })).not.toBeInTheDocument();
         expect(screen.queryByRole('button', { name: 'Verify report' })).not.toBeInTheDocument();
         expect(screen.queryByRole('button', { name: 'Reject report' })).not.toBeInTheDocument();
-        fireEvent.click(screen.getAllByRole('button', { name: 'Acknowledge transfer' })[0]);
 
-        await waitFor(() => expect(mocks.acknowledgeTransfer).toHaveBeenCalledWith('report-1'));
-        expect(await screen.findAllByText('Transfer acknowledged')).not.toHaveLength(0);
+        fireEvent.click(approveButton);
+
+        await waitFor(() => expect(mocks.decideTransfer).toHaveBeenCalledWith('report-1', { decision: 'approved' }));
+        expect(await screen.findAllByText('Transfer approved')).not.toHaveLength(0);
         expect(mocks.toast.success).toHaveBeenCalledWith(
-            'Transfer acknowledged successfully',
+            'Transfer request approved. Incident assigned to Cajidiocan.',
             expect.objectContaining({ id: 'app-notification', duration: 2500 }),
         );
     });
 
-    test('reads the transfer and its acknowledgement as a single line', async () => {
-        const transferredReport = createReport({
-            _id: 'report-1',
-            address: 'Poblacion coastal road',
-            status: 'transferred',
+    test('opens required-reason modal when target admin disapproves a pending transfer request', async () => {
+        const pendingTransferReport = createReport({
+            status: 'verified',
+            municipalityName: 'Magdiwang',
             transferHistory: [{
                 _id: 'transfer-1',
                 fromMunicipalityName: 'Magdiwang',
                 toMunicipalityName: 'Cajidiocan',
+                decision: 'pending',
+                transferredAt: '2026-07-17T08:08:00.000Z',
+            }],
+        });
+        const disapprovedReport = {
+            ...pendingTransferReport,
+            transferHistory: [{
+                ...pendingTransferReport.transferHistory[0],
+                decision: 'disapproved',
+                decisionReason: 'Incident location is within Magdiwang boundary',
+                decidedAt: '2026-07-17T08:15:00.000Z',
+            }],
+        };
+        mocks.getReports
+            .mockResolvedValueOnce(apiResponse([pendingTransferReport]))
+            .mockResolvedValue(apiResponse([disapprovedReport]));
+        mocks.decideTransfer.mockResolvedValue({
+            data: {
+                message: 'Transfer request disapproved. Incident remains with Magdiwang.',
+                data: disapprovedReport,
+            },
+        });
+
+        renderPage();
+        await screen.findAllByText('Poblacion coastal road');
+
+        fireEvent.click(screen.getByRole('button', { name: 'Disapprove transfer' }));
+
+        const modal = await screen.findByRole('dialog', { name: 'Disapprove transfer request' });
+        const confirmButton = within(modal).getByRole('button', { name: 'Confirm disapproval' });
+        expect(confirmButton).toBeDisabled();
+
+        const reasonInput = within(modal).getByLabelText(/Disapproval reason/i);
+        fireEvent.change(reasonInput, { target: { value: 'Too short' } });
+        expect(confirmButton).toBeDisabled();
+
+        fireEvent.change(reasonInput, { target: { value: 'Incident location is within Magdiwang boundary' } });
+        expect(confirmButton).toBeEnabled();
+
+        fireEvent.click(confirmButton);
+
+        await waitFor(() => expect(mocks.decideTransfer).toHaveBeenCalledWith('report-1', {
+            decision: 'disapproved',
+            reason: 'Incident location is within Magdiwang boundary',
+        }));
+        await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Disapprove transfer request' })).not.toBeInTheDocument());
+        expect(await screen.findByText('Transfer disapproved')).toBeInTheDocument();
+    });
+
+    test('shows awaiting-approval badge and cancel control for origin admin while hiding transfer', async () => {
+        mocks.user = {
+            _id: 'source-admin',
+            name: 'Cajidiocan Admin',
+            role: 'municipal_admin',
+            assignedMunicipality: 'Cajidiocan',
+        };
+        const pendingOriginReport = createReport({
+            status: 'verified',
+            municipalityName: 'Cajidiocan',
+            transferHistory: [{
+                _id: 'transfer-1',
+                fromMunicipalityName: 'Cajidiocan',
+                toMunicipalityName: 'Magdiwang',
+                decision: 'pending',
                 transferredAt: '2026-07-17T08:08:00.000Z',
                 acknowledgedAt: null,
+            }],
+        });
+        const cancelledReport = {
+            ...pendingOriginReport,
+            transferHistory: [{
+                ...pendingOriginReport.transferHistory[0],
+                decision: 'cancelled',
+                decidedAt: '2026-07-17T08:12:00.000Z',
+            }],
+        };
+        mocks.getReports
+            .mockResolvedValueOnce(apiResponse([pendingOriginReport]))
+            .mockResolvedValue(apiResponse([cancelledReport]));
+        mocks.decideTransfer.mockResolvedValue({
+            data: {
+                message: 'Transfer request cancelled.',
+                data: cancelledReport,
+            },
+        });
+
+        renderPage();
+        await screen.findAllByText('Poblacion coastal road');
+
+        const awaitingLabel = screen.getByText('Awaiting approval from Magdiwang');
+        expect(awaitingLabel).toBeInTheDocument();
+        expect(awaitingLabel.parentElement).toHaveClass('border-gray-300', 'bg-gray-50', 'text-gray-700');
+
+        expect(screen.queryByRole('button', { name: 'Approve transfer' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Disapprove transfer' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Transfer report' })).not.toBeInTheDocument();
+
+        const cancelButton = screen.getByRole('button', { name: 'Cancel transfer request' });
+        expect(cancelButton).toHaveTextContent('Cancel request');
+
+        fireEvent.click(cancelButton);
+
+        await waitFor(() => expect(mocks.decideTransfer).toHaveBeenCalledWith('report-1', { decision: 'cancelled' }));
+        expect(await screen.findByText('Transfer cancelled')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Transfer report' })).toBeInTheDocument();
+    });
+
+    test('treats legacy transfer entries without decision as approved and shows single-line summary', async () => {
+        const legacyTransferredReport = createReport({
+            _id: 'report-1',
+            address: 'Poblacion coastal road',
+            status: 'transferred',
+            municipalityName: 'Cajidiocan',
+            originalMunicipalityName: 'Magdiwang',
+            transferHistory: [{
+                _id: 'transfer-legacy',
+                fromMunicipalityName: 'Magdiwang',
+                toMunicipalityName: 'Cajidiocan',
+                transferredAt: '2026-07-17T08:08:00.000Z',
             }],
         });
         mocks.user = {
@@ -1045,44 +1184,94 @@ describe('AdminReportsPage operational queue', () => {
             role: 'municipal_admin',
             assignedMunicipality: 'Cajidiocan',
         };
-        mocks.getReports.mockResolvedValue(apiResponse([transferredReport]));
+        mocks.getReports.mockResolvedValue(apiResponse([legacyTransferredReport]));
 
         renderPage();
         await screen.findAllByText('Poblacion coastal road');
 
-        // Both halves of the same fact — where it came from, and whether this
-        // office has taken it up — sit in one row. Rendering either outside this
-        // box (or inside a column) puts them back on two lines, which is what the
-        // queue used to spend on every transferred incident.
         const summary = document.querySelector('[data-transfer-summary="true"]');
         expect(summary).not.toBeNull();
-        expect(summary).toHaveTextContent('Awaiting acknowledgment');
+        expect(summary).toHaveTextContent('Transfer approved');
         expect(summary).toHaveTextContent('Transferred from Magdiwang');
         expect(summary.className).toContain('flex-wrap');
         expect(summary.className).not.toContain('flex-col');
+
+        expect(screen.queryByRole('button', { name: 'Approve transfer' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Disapprove transfer' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Cancel transfer request' })).not.toBeInTheDocument();
     });
 
-    test('does not expose acknowledgment to an administrator outside the target municipality', async () => {
+    test('patches and refreshes the queue on transferRequested and transferDecided socket events', async () => {
         mocks.user = {
             _id: 'source-admin',
             role: 'municipal_admin',
-            assignedMunicipality: 'Magdiwang',
+            assignedMunicipality: 'Cajidiocan',
         };
-        mocks.getReports.mockResolvedValue(apiResponse([createReport({
-            status: 'transferred',
+        const initialReport = createReport({
+            _id: 'report-1',
+            status: 'verified',
+            municipalityName: 'Cajidiocan',
+            transferHistory: [],
+        });
+        const pendingReport = {
+            ...initialReport,
             transferHistory: [{
-                _id: 'transfer-1',
-                fromMunicipalityName: 'Magdiwang',
-                toMunicipalityName: 'Cajidiocan',
-                transferredAt: '2026-07-17T08:08:00.000Z',
-                acknowledgedAt: null,
+                fromMunicipalityName: 'Cajidiocan',
+                toMunicipalityName: 'Magdiwang',
+                decision: 'pending',
             }],
-        })]));
+        };
+        const disapprovedReport = {
+            ...initialReport,
+            transferHistory: [{
+                fromMunicipalityName: 'Cajidiocan',
+                toMunicipalityName: 'Magdiwang',
+                decision: 'disapproved',
+            }],
+        };
+        mocks.getReports.mockResolvedValue(apiResponse([initialReport]));
 
         renderPage();
         await screen.findAllByText('Poblacion coastal road');
+        expect(screen.getByRole('button', { name: 'Transfer report' })).toBeInTheDocument();
 
-        expect(screen.queryByRole('button', { name: 'Acknowledge transfer' })).not.toBeInTheDocument();
+        const initialFetches = mocks.getReports.mock.calls.length;
+        mocks.getReports.mockResolvedValue(apiResponse([pendingReport]));
+
+        act(() => {
+            mocks.callbacks.transferRequested({
+                id: 'report-1',
+                status: 'verified',
+                municipalityName: 'Cajidiocan',
+                fromMunicipalityName: 'Cajidiocan',
+                toMunicipalityName: 'Magdiwang',
+                decision: 'pending',
+            });
+        });
+
+        expect(screen.getByText('Awaiting approval from Magdiwang')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Cancel transfer request' })).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Transfer report' })).not.toBeInTheDocument();
+        await waitFor(() => expect(mocks.getReports.mock.calls.length).toBeGreaterThan(initialFetches));
+
+        const fetchesAfterRequest = mocks.getReports.mock.calls.length;
+        mocks.getReports.mockResolvedValue(apiResponse([disapprovedReport]));
+
+        act(() => {
+            mocks.callbacks.transferDecided({
+                id: 'report-1',
+                status: 'verified',
+                municipalityName: 'Cajidiocan',
+                fromMunicipalityName: 'Cajidiocan',
+                toMunicipalityName: 'Magdiwang',
+                decision: 'disapproved',
+            });
+        });
+
+        expect(screen.getByText('Transfer disapproved')).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Cancel transfer request' })).not.toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Transfer report' })).toBeInTheDocument();
+        await waitFor(() => expect(mocks.getReports.mock.calls.length).toBeGreaterThan(fetchesAfterRequest));
     });
 
     test('renders loading, empty, and error states with retry', async () => {
@@ -1266,20 +1455,27 @@ describe('AdminReportsPage operational queue', () => {
             },
         });
         mocks.transferReport.mockImplementation(() => {
+            const pendingReport = {
+                ...verifiedReport,
+                status: 'verified',
+                municipality: '64b000000000000000000001',
+                municipalityName: 'Cajidiocan',
+                transferHistory: [{
+                    fromMunicipalityName: 'Cajidiocan',
+                    toMunicipalityName: 'Magdiwang',
+                    reason: 'Incident occurred near Magdiwang boundary line',
+                    decision: 'pending',
+                }],
+            };
             currentReportsPayload = {
-                reports: [{ ...verifiedReport, status: 'transferred', municipality: '64b000000000000000000002', municipalityName: 'Magdiwang' }],
-                stats: { pending: 1, verified: 0, responding: 1, resolved: 1 },
+                reports: [pendingReport],
+                stats: { pending: 1, verified: 1, responding: 1, resolved: 1 },
                 pagination: { page: 1, limit: 20, total: 1, pages: 1 },
             };
             return Promise.resolve({
                 data: {
-                    message: 'Report transferred successfully',
-                    data: {
-                        _id: 'report-1',
-                        status: 'transferred',
-                        municipality: '64b000000000000000000002',
-                        municipalityName: 'Magdiwang',
-                    },
+                    message: 'Transfer request sent to Magdiwang. Awaiting approval.',
+                    data: pendingReport,
                 },
             });
         });
@@ -1297,18 +1493,18 @@ describe('AdminReportsPage operational queue', () => {
         fireEvent.click(transferButton);
 
         // 3. Inline transfer panel appears inside inspector (NOT as a separate full modal)
-        expect(screen.getByRole('heading', { name: 'Transfer incident' })).toBeInTheDocument();
+        expect(screen.getByRole('heading', { name: 'Send transfer request' })).toBeInTheDocument();
         expect(screen.getByText(/Incident context:/i)).toHaveTextContent('M. Aquino Street, Poblacion');
         expect(screen.getByLabelText(/Target municipality/i)).toBeInTheDocument();
         expect(screen.getByPlaceholderText(/Explain the jurisdiction or mutual-aid reason/i)).toBeInTheDocument();
 
         // Confirm button is disabled initially
-        const confirmBtn = screen.getByRole('button', { name: 'Confirm transfer' });
+        const confirmBtn = screen.getByRole('button', { name: 'Send transfer request' });
         expect(confirmBtn).toBeDisabled();
 
         // 4. Test cancel behavior: returns to details view without closing inspector
         fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-        expect(screen.queryByRole('heading', { name: 'Transfer incident' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('heading', { name: 'Send transfer request' })).not.toBeInTheDocument();
         expect(within(inspector).getByRole('button', { name: 'Transfer report' })).toBeInTheDocument();
 
         // 5. Re-open and fill form
@@ -1324,10 +1520,10 @@ describe('AdminReportsPage operational queue', () => {
             target: { value: 'Incident occurred near Magdiwang boundary line' },
         });
 
-        expect(screen.getByRole('button', { name: 'Confirm transfer' })).not.toBeDisabled();
+        expect(screen.getByRole('button', { name: 'Send transfer request' })).not.toBeDisabled();
 
-        // 6. Submit transfer
-        fireEvent.click(screen.getByRole('button', { name: 'Confirm transfer' }));
+        // 6. Submit transfer request
+        fireEvent.click(screen.getByRole('button', { name: 'Send transfer request' }));
 
         await waitFor(() => {
             expect(mocks.transferReport).toHaveBeenCalledWith('report-1', {
@@ -1336,14 +1532,16 @@ describe('AdminReportsPage operational queue', () => {
             });
         });
 
-        // 7. Status updates immediately in inspector and transfer panel closes
+        // 7. Pending transfer state updates immediately in inspector and transfer panel closes
         await waitFor(() => {
-            expect(screen.queryByRole('heading', { name: 'Transfer incident' })).not.toBeInTheDocument();
+            expect(screen.queryByRole('heading', { name: 'Send transfer request' })).not.toBeInTheDocument();
             const currentInspector = screen.getByRole('dialog', { name: 'M. Aquino Street, Poblacion' });
-            expect(within(currentInspector).getAllByText('Transferred').length).toBeGreaterThanOrEqual(1);
+            expect(within(currentInspector).getAllByText('Verified').length).toBeGreaterThanOrEqual(1);
+            expect(within(currentInspector).getByRole('button', { name: 'Cancel transfer request' })).toBeInTheDocument();
+            expect(within(currentInspector).queryByRole('button', { name: 'Transfer report' })).not.toBeInTheDocument();
         });
 
-        expect(mocks.toast.success).toHaveBeenCalledWith(expect.stringContaining('Report transferred successfully'), expect.anything());
+        expect(mocks.toast.success).toHaveBeenCalledWith(expect.stringContaining('Transfer request sent to Magdiwang. Awaiting approval.'), expect.anything());
     });
 
     test('handles failed transfer safely without falsely updating inspector status', async () => {
@@ -1400,7 +1598,7 @@ describe('AdminReportsPage operational queue', () => {
             target: { value: 'Boundary issue requires transfer' },
         });
 
-        fireEvent.click(screen.getByRole('button', { name: 'Confirm transfer' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Send transfer request' }));
 
         await waitFor(() => {
             expect(mocks.toast.error).toHaveBeenCalledWith(
@@ -1410,7 +1608,7 @@ describe('AdminReportsPage operational queue', () => {
         });
 
         // Form remains open with preserved values, status remains Verified
-        expect(screen.getByRole('heading', { name: 'Transfer incident' })).toBeInTheDocument();
+        expect(screen.getByRole('heading', { name: 'Send transfer request' })).toBeInTheDocument();
         expect(screen.getByLabelText(/Target municipality/i)).toHaveValue('64b000000000000000000002');
         expect(within(inspector).getAllByText('Verified').length).toBeGreaterThanOrEqual(1);
     });

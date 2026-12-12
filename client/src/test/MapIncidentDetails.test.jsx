@@ -677,43 +677,56 @@ describe('MapIncidentDetails Component in Map Dashboard', () => {
             expect(onReject).toHaveBeenCalledTimes(1);
         });
 
-        test('a transferred incident offers Acknowledge transfer, and calls through', () => {
-            const onAcknowledgeTransfer = vi.fn();
-            const transferredReport = {
+        test('a pending transfer request offers Approve and Disapprove, and calls through', () => {
+            const onApproveTransfer = vi.fn();
+            const onDisapproveTransfer = vi.fn();
+            const pendingTransferReport = {
                 ...sampleReport,
-                status: 'transferred',
-                municipalityName: 'Magdiwang',
+                status: 'verified',
+                municipalityName: 'Cajidiocan',
                 transferHistory: [{
                     _id: 'transfer-1',
                     fromMunicipalityName: 'Cajidiocan',
                     toMunicipalityName: 'Magdiwang',
+                    decision: 'pending',
                     acknowledgedAt: null,
                 }],
             };
 
             renderDetails({
-                report: transferredReport,
+                report: pendingTransferReport,
                 viewerRole: 'municipal_admin',
-                canAcknowledgeTransfer: true,
-                onAcknowledgeTransfer,
+                canApproveTransfer: true,
+                canDisapproveTransfer: true,
+                onApproveTransfer,
+                onDisapproveTransfer,
             });
 
-            fireEvent.click(screen.getByRole('button', { name: /Acknowledge transfer/i }));
+            fireEvent.click(screen.getByRole('button', { name: /^Approve$/i }));
 
-            expect(onAcknowledgeTransfer).toHaveBeenCalledTimes(1);
-            expect(onAcknowledgeTransfer).toHaveBeenCalledWith(expect.objectContaining({ _id: 'report-1' }));
+            expect(onApproveTransfer).toHaveBeenCalledTimes(1);
+            expect(onApproveTransfer).toHaveBeenCalledWith(expect.objectContaining({ _id: 'report-1' }));
+
+            fireEvent.click(screen.getByRole('button', { name: /^Disapprove$/i }));
+            fireEvent.change(screen.getByPlaceholderText(/Explain why the transfer request is disapproved/i), {
+                target: { value: 'Incident location falls outside our boundary' },
+            });
+            fireEvent.click(screen.getByRole('button', { name: /Confirm disapproval/i }));
+            expect(onDisapproveTransfer).toHaveBeenCalledWith(
+                expect.objectContaining({ _id: 'report-1' }),
+                'Incident location falls outside our boundary',
+            );
         });
 
-        test('without the capability there is no acknowledge button, and no action footer', () => {
+        test('without the capability there are no approve/disapprove buttons', () => {
             renderDetails({
                 report: { ...sampleReport, status: 'transferred' },
                 viewerRole: 'municipal_admin',
             });
 
-            // The pane still renders in full — only the verb is withheld, which is
-            // the caller's decision to make (it holds the municipality scope).
             expect(screen.getByText('Accident at J. Rizal Street')).toBeInTheDocument();
-            expect(screen.queryByRole('button', { name: /Acknowledge transfer/i })).not.toBeInTheDocument();
+            expect(screen.queryByRole('button', { name: /^Approve$/i })).not.toBeInTheDocument();
+            expect(screen.queryByRole('button', { name: /^Disapprove$/i })).not.toBeInTheDocument();
         });
 
         test('no review actions without admin verify capability', () => {

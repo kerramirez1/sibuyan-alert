@@ -260,7 +260,15 @@ const OperationalIncidentSections = ({ report = {}, onRetryEvidence }) => {
                         {transfers.map((transfer, index) => (
                             <li key={transfer.id || `${transfer.transferredAt}-${index}`} className="rounded-xl border border-blue-200 bg-blue-50 p-3">
                                 <p className="text-sm font-semibold text-blue-950">{transfer.fromMunicipalityName || 'Previous municipality'} to {transfer.toMunicipalityName || 'Target municipality'}</p>
-                                <p className="mt-1 text-xs text-blue-700">Transferred {formatDate(transfer.transferredAt)} · {transfer.acknowledgedAt ? 'Acknowledged' : 'Awaiting acknowledgement'}</p>
+                                <p className="mt-1 text-xs text-blue-700">
+                                    Transferred {formatDate(transfer.transferredAt)} · {transfer.decision === 'pending'
+                                        ? 'Awaiting approval'
+                                        : transfer.decision === 'disapproved'
+                                            ? 'Disapproved'
+                                            : transfer.decision === 'cancelled'
+                                                ? 'Cancelled'
+                                                : 'Approved'}
+                                </p>
                                 {transfer.reason && <p className="mt-2 text-sm text-blue-900">{transfer.reason}</p>}
                             </li>
                         ))}

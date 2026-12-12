@@ -17,7 +17,7 @@ import {
     resendResponderInvitation,
     getDashboardStats,
     transferReport,
-    acknowledgeTransfer,
+    decideTransfer,
 } from '../controllers/adminController.js';
 import {
     uploadResolutionPhotos,
@@ -34,7 +34,7 @@ import {
     validateRespondToReport,
     validateResolveReportWithFiles,
     validateTransferReport,
-    validateAcknowledgeTransfer,
+    validateTransferDecision,
     validateMongoIdParam,
 } from '../middleware/validate.js';
 
@@ -79,7 +79,7 @@ router.put(
     resolveReport
 );
 router.put('/reports/:id/transfer', requireRole('municipal_admin'), validateTransferReport, transferReport);
-router.put('/reports/:id/acknowledge-transfer', requireRole('municipal_admin'), validateAcknowledgeTransfer, acknowledgeTransfer);
+router.put('/reports/:id/transfer-decision', requireRole('municipal_admin'), validateTransferDecision, decideTransfer);
 router.delete('/reports/:id', requireRole('municipal_admin'), validateMongoIdParam, deleteReport);
 router.post('/reports/:id/dismiss', requireRole('municipal_admin'), validateMongoIdParam, dismissTransferredReport);
 

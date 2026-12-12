@@ -44,7 +44,22 @@ export const NOTIFICATION_EVENT_MARKERS = Object.freeze({
     report_responding: statusEvent('responding', MAP_STATUS_CONFIG.responding.label),
     new_report: statusEvent('pending', 'New report'),
     report_transferred: statusEvent('transferred', 'Transferred'),
-    report_transfer_acknowledged: statusEvent('transferred', 'Transferred'),
+    report_transfer_requested: Object.freeze({
+        dot: 'bg-gray-500',
+        badge: 'text-gray-700 dark:text-gray-300',
+        label: 'Transfer requested',
+    }),
+    report_transfer_approved: statusEvent('transferred', 'Transfer approved'),
+    report_transfer_disapproved: Object.freeze({
+        dot: 'bg-gray-500',
+        badge: 'text-gray-700 dark:text-gray-300',
+        label: 'Transfer disapproved',
+    }),
+    report_transfer_cancelled: Object.freeze({
+        dot: 'bg-gray-500',
+        badge: 'text-gray-700 dark:text-gray-300',
+        label: 'Transfer cancelled',
+    }),
     report_rejected: rejectedEvent,
     reporter_rejected: rejectedEvent,
 });

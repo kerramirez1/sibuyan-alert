@@ -304,41 +304,47 @@ export const broadcastReportResolved = (io, report, responder, agencyLabel) => {
     }
 };
 
-/**
- * Broadcast a non-blocking acknowledgment of the latest municipality transfer.
- * The report lifecycle and responder eligibility remain unchanged.
- */
-export const broadcastTransferAcknowledged = (io, report, transfer, municipalAdmin) => {
-    if (!io) return;
+const emitTransferLifecycleEvent = (io, eventName, report, entry) => {
+    if (!io || !report || !entry) return;
 
-    const payload = {
-        id: report._id,
-        status: report.status,
-        municipalityName: report.municipalityName,
-        transferId: transfer._id,
-        acknowledgedAt: transfer.acknowledgedAt,
-        acknowledgedBy: {
-            _id: municipalAdmin._id,
-            name: municipalAdmin.name,
-            role: municipalAdmin.role,
-            assignedMunicipality: municipalAdmin.assignedMunicipality,
-        },
-    };
-
-    // Acknowledgment identity and transfer history are operational data. Send
-    // them only to the source and target municipality rooms, never globally.
-    const rooms = new Set([
-        transfer.fromMunicipalityName,
-        transfer.toMunicipalityName,
-        report.municipalityName,
-    ].filter(Boolean).map((municipality) => `municipality_${municipality}`));
+    const rooms = new Set(
+        [entry.fromMunicipalityName, entry.toMunicipalityName]
+            .filter(Boolean)
+            .map((municipality) => `municipality_${municipality}`)
+    );
 
     if (rooms.size === 0) return;
+
+    const payload = {
+        id: report._id != null ? String(report._id) : '',
+        status: report.status,
+        municipalityName: report.municipalityName,
+        fromMunicipalityName: entry.fromMunicipalityName,
+        toMunicipalityName: entry.toMunicipalityName,
+        decision: entry.decision,
+    };
+
     let scopedOperator = io;
     rooms.forEach((room) => {
         scopedOperator = scopedOperator.to(room);
     });
-    scopedOperator.emit('reportTransferAcknowledged', payload);
+    scopedOperator.emit(eventName, payload);
+};
+
+/**
+ * Broadcast a pending municipality transfer request to only the origin and
+ * target municipality rooms (never globally or to responder rooms).
+ */
+export const broadcastTransferRequested = (io, report, entry) => {
+    emitTransferLifecycleEvent(io, 'transferRequested', report, entry);
+};
+
+/**
+ * Broadcast the decision on a pending municipality transfer request to only
+ * the origin and target municipality rooms (never globally or to responder rooms).
+ */
+export const broadcastTransferDecided = (io, report, entry) => {
+    emitTransferLifecycleEvent(io, 'transferDecided', report, entry);
 };
 
 /**
@@ -390,7 +396,8 @@ export default {
     broadcastReportRejected,
     broadcastReportResolved,
     broadcastReportTransfer,
-    broadcastTransferAcknowledged,
+    broadcastTransferRequested,
+    broadcastTransferDecided,
     broadcastDispatchEscalation,
     joinResponderRoom,
     leaveResponderRoom,

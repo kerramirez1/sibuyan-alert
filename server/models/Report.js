@@ -207,6 +207,24 @@ const reportSchema = new mongoose.Schema(
                 type: Date,
                 default: null,
             },
+            decision: {
+                type: String,
+                enum: ['pending', 'approved', 'disapproved', 'cancelled'],
+                default: 'pending',
+            },
+            decidedBy: {
+                type: mongoose.Schema.Types.ObjectId,
+                ref: 'User',
+                default: null,
+            },
+            decidedAt: {
+                type: Date,
+                default: null,
+            },
+            decisionReason: {
+                type: String,
+                default: '',
+            },
         }],
 
         // Timing

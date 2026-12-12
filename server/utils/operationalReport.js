@@ -35,17 +35,35 @@ const pickResponder = (entry) => {
     };
 };
 
-const pickTransfer = (entry, includeAdministrative) => {
+const resolveTransferDecision = (value, source) => {
+    if (!value?.decision) return 'approved';
+    if (
+        value.decision === 'pending'
+        && (
+            Boolean(value.acknowledgedAt)
+            || Boolean(value.decidedAt)
+            || (Boolean(value.toMunicipalityName) && value.toMunicipalityName === source?.municipalityName)
+        )
+    ) {
+        return 'approved';
+    }
+    return value.decision;
+};
+
+const pickTransfer = (entry, includeAdministrative, source) => {
     const value = toPlainObject(entry);
     return {
         id: getEntityId(value),
         fromMunicipalityName: value.fromMunicipalityName || '',
         toMunicipalityName: value.toMunicipalityName || '',
         transferredAt: value.transferredAt || null,
+        decision: resolveTransferDecision(value, source),
+        decidedAt: value.decidedAt || null,
+        decidedBy: pickPerson(value.decidedBy),
         acknowledgedAt: value.acknowledgedAt || null,
         transferredBy: pickPerson(value.transferredBy),
         acknowledgedBy: pickPerson(value.acknowledgedBy),
-        ...(includeAdministrative ? { reason: value.reason || '' } : {}),
+        ...(includeAdministrative ? { reason: value.reason || '', decisionReason: value.decisionReason || '' } : {}),
     };
 };
 
@@ -172,18 +190,18 @@ export const toOperationalReportSummary = (report) => {
         updateCount: Array.isArray(source.reportUpdates) ? source.reportUpdates.length : 0,
         transferCount: Array.isArray(source.transferHistory) ? source.transferHistory.length : 0,
         // Names-only transfer trail (no reasons, actors, or transfer timestamps)
-        // so queue rows can show provenance and gate origin-only actions. The one
-        // exception is the acknowledgement itself: this projection is the only
-        // shape the queue and the map receive, and without that field they could
-        // describe a transfer perfectly while being unable to say whether the
-        // receiving office had taken it up — which is also what gates the
-        // "Acknowledge transfer" action. Actor identity and the reason stay in
-        // `toOperationalReport`, where the detail view can justify showing them.
+        // so queue rows can show provenance and gate origin-only actions. The
+        // exception is the decision state and timestamp: this projection is the
+        // only shape the queue and the map receive, and without those fields
+        // they could not distinguish pending transfer requests from approved
+        // transfers. Actor identity and reasons stay in `toOperationalReport`.
         transferTrail: (source.transferHistory || []).map((entry) => {
             const value = toPlainObject(entry);
             return {
                 fromMunicipalityName: value.fromMunicipalityName || '',
                 toMunicipalityName: value.toMunicipalityName || '',
+                decision: resolveTransferDecision(value, source),
+                decidedAt: value.decidedAt || null,
                 acknowledgedAt: value.acknowledgedAt || null,
             };
         }),
@@ -215,7 +233,7 @@ export const toOperationalReport = (
         responders: (source.responders || []).map(pickResponder),
         reportUpdates: (source.reportUpdates || []).map(pickUpdate),
         transferHistory: (source.transferHistory || [])
-            .map((entry) => pickTransfer(entry, includeAdministrative)),
+            .map((entry) => pickTransfer(entry, includeAdministrative, source)),
         resolutionNotes: source.resolutionNotes || '',
         ...(includeAdministrative ? { rejectionReason: source.rejectionReason || '' } : {}),
         detailAccess: 'operational',

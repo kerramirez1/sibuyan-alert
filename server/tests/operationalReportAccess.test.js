@@ -131,7 +131,20 @@ describe('operational report DTOs', () => {
         expect(summary.transferHistory).toBeUndefined();
     });
 
-    test('exposes a names-only transfer trail, and the acknowledgement state, on summaries', () => {
+    test('exposes a names-only transfer trail, and the decision state, on summaries', () => {
+        const pendingRequest = {
+            ...verifiedReport,
+            municipalityName: 'Cajidiocan',
+            transferHistory: [
+                { fromMunicipalityName: 'Cajidiocan', toMunicipalityName: 'Magdiwang', reason: 'Mutual aid', transferredBy: 'admin-1', decision: 'pending' },
+            ],
+        };
+        const pendingSummary = toOperationalReportSummary(pendingRequest);
+        expect(pendingSummary.transferHistory).toBeUndefined();
+        expect(pendingSummary.transferTrail).toEqual([
+            { fromMunicipalityName: 'Cajidiocan', toMunicipalityName: 'Magdiwang', decision: 'pending', decidedAt: null, acknowledgedAt: null },
+        ]);
+
         const transferred = {
             ...verifiedReport,
             municipalityName: 'Magdiwang',
@@ -141,26 +154,20 @@ describe('operational report DTOs', () => {
             ],
         };
         const summary = toOperationalReportSummary(transferred);
-        expect(summary.transferHistory).toBeUndefined();
-        // Names, and whether the receiving office has taken the leg up — the one
-        // field that gates "Acknowledge transfer" on every list-fed surface. The
-        // reason and the transferring administrator stay in the full detail view.
         expect(summary.transferTrail).toEqual([
-            { fromMunicipalityName: 'Cajidiocan', toMunicipalityName: 'Magdiwang', acknowledgedAt: null },
+            { fromMunicipalityName: 'Cajidiocan', toMunicipalityName: 'Magdiwang', decision: 'approved', decidedAt: null, acknowledgedAt: null },
         ]);
         expect(summary.physicalMunicipalityName).toBe('Cajidiocan');
 
-        // Then it flips, which is what lets the queue and the map stop offering an
-        // action that has already been taken.
         const acknowledgedOn = new Date('2026-07-18T09:00:00.000Z');
         const acknowledged = toOperationalReportSummary({
             ...transferred,
             transferHistory: [
-                { ...transferred.transferHistory[0], acknowledgedAt: acknowledgedOn, acknowledgedBy: 'admin-2' },
+                { ...transferred.transferHistory[0], decision: 'approved', decidedAt: acknowledgedOn, acknowledgedAt: acknowledgedOn, acknowledgedBy: 'admin-2' },
             ],
         });
         expect(acknowledged.transferTrail).toEqual([
-            { fromMunicipalityName: 'Cajidiocan', toMunicipalityName: 'Magdiwang', acknowledgedAt: acknowledgedOn },
+            { fromMunicipalityName: 'Cajidiocan', toMunicipalityName: 'Magdiwang', decision: 'approved', decidedAt: acknowledgedOn, acknowledgedAt: acknowledgedOn },
         ]);
         expect(acknowledged.transferTrail[0].acknowledgedBy).toBeUndefined();
     });

@@ -64,6 +64,34 @@ const ensureReportScopeAccess = (user, report) => {
     return report.municipalityName === user.assignedMunicipality;
 };
 
+// A transfer entry is pending only when decision === 'pending' and it has not
+// already been acted on or moved away from its origin municipality (guards
+// against Mongoose schema defaults applied when hydrating legacy entries).
+const isPendingTransferEntry = (entry, report) => {
+    if (!entry || entry.decision !== 'pending') return false;
+    if (entry.acknowledgedAt || entry.decidedAt) return false;
+    if (entry.fromMunicipalityName && report?.municipalityName && report.municipalityName !== entry.fromMunicipalityName) {
+        return false;
+    }
+    if (entry.toMunicipalityName && report?.municipalityName && report.municipalityName === entry.toMunicipalityName) {
+        return false;
+    }
+    return true;
+};
+
+const findPendingTransferEntry = (report) => (
+    Array.isArray(report?.transferHistory)
+        ? report.transferHistory.find((entry) => isPendingTransferEntry(entry, report)) || null
+        : null
+);
+
+const hasPendingTransferRequest = (report) => Boolean(findPendingTransferEntry(report));
+
+const truncateNotificationMessage = (message, maxLength = 500) => {
+    const text = String(message ?? '');
+    return text.length > maxLength ? `${text.slice(0, maxLength - 3)}...` : text;
+};
+
 const getMunicipalityScopedUserIds = async (municipalityName) => {
     const [assignedUsers, reporterIdsFromReports] = await Promise.all([
         User.find({ assignedMunicipality: municipalityName }).select('_id'),
@@ -447,7 +475,24 @@ export const getAllReports = async (req, res) => {
         // (utils/analyticsScope.js): origin-inclusive + dismissed excluded.
         // Read-only transferred copies an admin dismissed from their
         // own queue still match $ne (legacy docs without the field too).
-        const scopeClause = buildMunicipalReportScope(scopedMunicipality);
+        // Municipal admins (never responders) also see incoming pending
+        // transfer requests so they can approve or disapprove them.
+        const baseScopeClause = buildMunicipalReportScope(scopedMunicipality);
+        const scopeClause = admin.role === 'municipal_admin'
+            ? {
+                $or: [
+                    baseScopeClause,
+                    {
+                        transferHistory: {
+                            $elemMatch: {
+                                toMunicipalityName: scopedMunicipality,
+                                decision: 'pending',
+                            },
+                        },
+                    },
+                ],
+            }
+            : baseScopeClause;
         query.$and = [scopeClause];
 
         // "Respondable pending" — the exact condition respondToReport's
@@ -820,6 +865,7 @@ export const getOperationalReportById = async (req, res) => {
             .populate('resolvedBy', 'name email agency assignedMunicipality')
             .populate('responders.user', 'name agency assignedMunicipality')
             .populate('transferHistory.transferredBy', 'name role assignedMunicipality')
+            .populate('transferHistory.decidedBy', 'name role assignedMunicipality')
             .populate('transferHistory.acknowledgedBy', 'name role assignedMunicipality')
             .populate('reportUpdates.author', 'name role agency')
             .populate('municipality', 'name code');
@@ -832,7 +878,15 @@ export const getOperationalReportById = async (req, res) => {
             });
         }
 
-        if (!canViewOperationalReport(req.user, report)) {
+        const hasPendingIncomingTransfer = req.user?.role === 'municipal_admin'
+            && Boolean(req.user.assignedMunicipality)
+            && Array.isArray(report.transferHistory)
+            && report.transferHistory.some(
+                (entry) => entry?.toMunicipalityName === req.user.assignedMunicipality
+                    && isPendingTransferEntry(entry, report)
+            );
+
+        if (!canViewOperationalReport(req.user, report) && !hasPendingIncomingTransfer) {
             return res.status(403).json({
                 success: false,
                 code: 'REPORT_RESTRICTED',
@@ -851,7 +905,7 @@ export const getOperationalReportById = async (req, res) => {
             data: {
                 ...toOperationalReport(report, {
                     includeReporterContact: canViewReporterContact(req.user, report),
-                    includeAdministrative: isMunicipalAdminInReportScope(req.user, report),
+                    includeAdministrative: isMunicipalAdminInReportScope(req.user, report) || hasPendingIncomingTransfer,
                 }),
                 viewCount: report.viewCount || 0,
             },
@@ -920,6 +974,13 @@ export const verifyReport = async (req, res) => {
             return res.status(403).json({
                 success: false,
                 message: 'Not authorized to manage reports outside your municipality',
+            });
+        }
+
+        if (status === 'rejected' && hasPendingTransferRequest(report)) {
+            return res.status(409).json({
+                success: false,
+                message: 'Cannot reject a report while a transfer request is pending.',
             });
         }
 
@@ -1237,6 +1298,13 @@ export const deleteReport = async (req, res) => {
             return res.status(403).json({
                 success: false,
                 message: 'Not authorized to delete reports outside your municipality',
+            });
+        }
+
+        if (hasPendingTransferRequest(report)) {
+            return res.status(409).json({
+                success: false,
+                message: 'Cannot delete a report while a transfer request is pending.',
             });
         }
 
@@ -2648,6 +2716,13 @@ export const transferReport = async (req, res) => {
             });
         }
 
+        if (hasPendingTransferRequest(report)) {
+            return res.status(409).json({
+                success: false,
+                message: 'A transfer request for this incident is already awaiting a decision.',
+            });
+        }
+
         // Find target municipality
         const targetMuni = await Municipality.findById(targetMunicipalityId);
         if (!targetMuni) {
@@ -2666,39 +2741,21 @@ export const transferReport = async (req, res) => {
 
         const fromMuniId = report.municipality;
         const fromMuniName = report.municipalityName;
-        const originalMuniId = report.originalMunicipality || fromMuniId;
-        const originalMuniName = report.originalMunicipalityName
-            || report.transferHistory?.[0]?.fromMunicipalityName
-            || fromMuniName;
 
-        // Atomic claim: exactly one concurrent transfer wins. The filter
-        // carries the status guard AND the no-active-response condition
-        // atomically, so (a) a simultaneous transfer cannot interleave a
-        // partial state, and (b) a dispatch landing between our read and this
-        // write makes the update miss instead of reverting the report from
-        // 'responding' back to 'transferred' and orphaning the responders.
-        // A null result means we lost the race — disambiguated below with
-        // the same 409 shape verifyReport uses for its loser path.
+        // Atomic claim: exactly one concurrent transfer request wins. Keeps
+        // the handling municipality and status unchanged until the target
+        // municipality approves the request.
         const updatedReport = await Report.findOneAndUpdate(
             {
                 _id: report._id,
                 status: { $in: transferableStatuses },
+                'transferHistory.decision': { $ne: 'pending' },
                 $and: [
                     { $or: [{ responders: { $exists: false } }, { responders: { $size: 0 } }] },
                     { $or: [{ respondedBy: { $exists: false } }, { respondedBy: null }] },
                 ],
             },
             {
-                // Perform the transfer. `municipalityName` remains the
-                // handling office for scoping/dispatch; original* fields
-                // preserve where the incident happened.
-                $set: {
-                    originalMunicipality: originalMuniId,
-                    originalMunicipalityName: originalMuniName,
-                    municipality: targetMuni._id,
-                    municipalityName: targetMuni.name,
-                    status: 'transferred',
-                },
                 $push: {
                     transferHistory: {
                         fromMunicipality: fromMuniId,
@@ -2707,6 +2764,12 @@ export const transferReport = async (req, res) => {
                         toMunicipalityName: targetMuni.name,
                         reason,
                         transferredBy: admin._id,
+                        decision: 'pending',
+                        decidedBy: null,
+                        decidedAt: null,
+                        decisionReason: '',
+                        acknowledgedBy: null,
+                        acknowledgedAt: null,
                     },
                 },
             },
@@ -2714,11 +2777,15 @@ export const transferReport = async (req, res) => {
         ).populate('reporter', 'name email pushSubscription notificationPreferences');
 
         if (!updatedReport) {
-            // Lost the race: the status moved (dispatch, resolve, or another
-            // transfer's municipality change) between our read and this
-            // write. Re-read the status for an accurate message; the 409
-            // shape itself matches the verify conflict the client handles.
-            const current = await Report.findById(report._id).select('status').lean();
+            const current = await Report.findById(report._id).select('status transferHistory').lean();
+            const pendingExists = Array.isArray(current?.transferHistory)
+                && current.transferHistory.some((entry) => entry?.decision === 'pending');
+            if (pendingExists) {
+                return res.status(409).json({
+                    success: false,
+                    message: 'A transfer request for this incident is already awaiting a decision.',
+                });
+            }
             const currentStatus = current?.status || report.status;
             return res.status(409).json({
                 success: false,
@@ -2729,45 +2796,49 @@ export const transferReport = async (req, res) => {
         // From here on, `report` is the winning write; every broadcast and
         // notification below fires exactly once, for the winner only.
         report = updatedReport;
+        const createdEntry = report.transferHistory?.[report.transferHistory.length - 1];
 
-        // Broadcast real-time update
+        // Broadcast transfer request only to origin and target municipality rooms
         const io = req.app.get('io');
         if (io) {
-            const { broadcastReportTransfer } = await import('../services/socketService.js');
-            broadcastReportTransfer(io, report, fromMuniName, targetMuni.name, reason);
+            const { broadcastTransferRequested } = await import('../services/socketService.js');
+            broadcastTransferRequested(io, report, createdEntry);
         }
 
-        // Notify target municipal admins & responders
+        // Notify ONLY target municipal administrators (never responders until approved)
         try {
             const targetAdmins = await User.find({
-                role: { $in: ['municipal_admin', 'responder'] },
+                role: 'municipal_admin',
                 assignedMunicipality: targetMuni.name,
             }).select('_id');
 
-            for (const targetUser of targetAdmins) {
+            for (const targetAdmin of targetAdmins) {
                 await Notification.createAndSend(
                     {
-                        recipient: targetUser._id,
-                        type: 'report_transferred',
-                        title: 'Incident Transferred',
-                        message: `Incident at ${report.address} has been transferred to your municipality from ${fromMuniName}. Reason: ${reason}`,
+                        recipient: targetAdmin._id,
+                        type: 'report_transfer_requested',
+                        title: 'Transfer Request Received',
+                        message: truncateNotificationMessage(
+                            `${fromMuniName} requested to transfer incident at ${report.address} to ${targetMuni.name}. Reason: ${reason}`
+                        ),
                         data: {
                             reportId: report._id,
                             fromMunicipality: fromMuniName,
                             toMunicipality: targetMuni.name,
                             reason,
+                            decision: 'pending',
                         },
                     },
                     io
                 );
             }
         } catch (err) {
-            console.error('Failed to notify target municipality users:', err);
+            console.error('Failed to notify target municipality administrators:', err);
         }
 
         res.json({
             success: true,
-            message: `Report successfully transferred to ${targetMuni.name}`,
+            message: `Transfer request sent to ${targetMuni.name}. Awaiting approval.`,
             data: report,
         });
     } catch (error) {
@@ -2779,23 +2850,38 @@ export const transferReport = async (req, res) => {
     }
 };
 
-/**
- * @desc    Acknowledge the latest municipality transfer without blocking response
- * @route   PUT /api/admin/reports/:id/acknowledge-transfer
- * @access  Private (target municipal_admin only)
- */
-export const acknowledgeTransfer = async (req, res) => {
-    try {
-        const municipalAdmin = req.user;
+const notifyTransferDecisionRecipients = async ({ recipientIds, payload, io }) => {
+    const seen = new Set();
+    for (const id of recipientIds) {
+        if (!id) continue;
+        const key = String(id);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        await Notification.createAndSend({ recipient: id, ...payload }, io);
+    }
+};
 
-        if (municipalAdmin?.role !== 'municipal_admin' || !municipalAdmin.assignedMunicipality) {
-            return res.status(403).json({
+/**
+ * @desc    Approve, disapprove, or cancel a pending municipality transfer request
+ * @route   PUT /api/admin/reports/:id/transfer-decision
+ * @access  Private (municipal_admin only)
+ */
+export const decideTransfer = async (req, res) => {
+    try {
+        const admin = req.user;
+        const { decision } = req.body;
+        const trimmedReason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+
+        if (!['approved', 'disapproved', 'cancelled'].includes(decision)) {
+            return res.status(400).json({
                 success: false,
-                message: 'Only the target municipal administrator can acknowledge a transfer',
+                message: 'Decision must be approved, disapproved, or cancelled.',
             });
         }
 
-        const report = await Report.findById(req.params.id);
+        const report = await Report.findById(req.params.id)
+            .populate('reporter', 'name email pushSubscription notificationPreferences');
+
         if (!report) {
             return res.status(404).json({
                 success: false,
@@ -2803,79 +2889,256 @@ export const acknowledgeTransfer = async (req, res) => {
             });
         }
 
-        const latestTransfer = report.transferHistory?.[report.transferHistory.length - 1];
-        if (!latestTransfer) {
+        const pendingEntry = findPendingTransferEntry(report);
+        if (!pendingEntry) {
             return res.status(409).json({
                 success: false,
-                message: 'This report has no transfer to acknowledge',
+                message: 'No pending transfer request for this incident.',
             });
         }
 
-        const isCurrentTarget = (
-            latestTransfer.toMunicipalityName === municipalAdmin.assignedMunicipality
-            && report.municipalityName === municipalAdmin.assignedMunicipality
-        );
-        if (!isCurrentTarget) {
-            return res.status(403).json({
-                success: false,
-                message: 'Only the current target municipality can acknowledge this transfer',
-            });
-        }
-
-        if (latestTransfer.acknowledgedAt) {
-            await report.populate('transferHistory.transferredBy', 'name role assignedMunicipality');
-            await report.populate('transferHistory.acknowledgedBy', 'name role assignedMunicipality');
-            return res.json({
-                success: true,
-                message: 'Transfer already acknowledged',
-                data: report,
-            });
-        }
-
-        latestTransfer.acknowledgedBy = municipalAdmin._id;
-        latestTransfer.acknowledgedAt = new Date();
-        await report.save();
-        await report.populate('transferHistory.transferredBy', 'name role assignedMunicipality');
-        await report.populate('transferHistory.acknowledgedBy', 'name role assignedMunicipality');
-
-        const io = req.app.get('io');
-        if (io) {
-            const { broadcastTransferAcknowledged } = await import('../services/socketService.js');
-            broadcastTransferAcknowledged(io, report, latestTransfer, municipalAdmin);
-        }
-
-        const transferringAdminId = latestTransfer.transferredBy?._id || latestTransfer.transferredBy;
-        if (transferringAdminId && transferringAdminId.toString() !== municipalAdmin._id.toString()) {
-            try {
-                await Notification.createAndSend(
-                    {
-                        recipient: transferringAdminId,
-                        type: 'report_transfer_acknowledged',
-                        title: 'Transfer Acknowledged',
-                        message: `${municipalAdmin.assignedMunicipality} acknowledged the transferred incident at ${report.address}.`,
-                        data: {
-                            reportId: report._id,
-                            municipality: municipalAdmin.assignedMunicipality,
-                            acknowledgedAt: latestTransfer.acknowledgedAt,
-                        },
-                    },
-                    io
-                );
-            } catch (notificationError) {
-                console.error('Failed to notify the transferring administrator:', notificationError);
+        if (decision === 'approved' || decision === 'disapproved') {
+            const isTargetAdmin = admin?.role === 'municipal_admin'
+                && Boolean(admin.assignedMunicipality)
+                && admin.assignedMunicipality === pendingEntry.toMunicipalityName;
+            if (!isTargetAdmin) {
+                return res.status(403).json({
+                    success: false,
+                    message: 'Only the target municipal administrator can approve or disapprove this transfer request',
+                });
+            }
+        } else {
+            const isHandlingAdmin = admin?.role === 'municipal_admin'
+                && ensureReportScopeAccess(admin, report)
+                && admin.assignedMunicipality === report.municipalityName;
+            if (!isHandlingAdmin) {
+                return res.status(403).json({
+                    success: false,
+                    message: 'Only the current handling municipal administrator can cancel this transfer request',
+                });
             }
         }
 
-        res.json({
+        const now = new Date();
+        const atomicFilter = {
+            _id: report._id,
+            transferHistory: {
+                $elemMatch: {
+                    ...(pendingEntry._id ? { _id: pendingEntry._id } : {}),
+                    decision: 'pending',
+                },
+            },
+        };
+        if (decision === 'approved') {
+            atomicFilter.status = { $in: ['verified', 'transferred'] };
+            atomicFilter.$and = [
+                { $or: [{ responders: { $exists: false } }, { responders: { $size: 0 } }] },
+                { $or: [{ respondedBy: { $exists: false } }, { respondedBy: null }] },
+            ];
+        }
+
+        const atomicSet = {
+            'transferHistory.$.decision': decision,
+            'transferHistory.$.decidedBy': admin._id,
+            'transferHistory.$.decidedAt': now,
+            'transferHistory.$.decisionReason': trimmedReason,
+        };
+        if (decision === 'approved') {
+            atomicSet['transferHistory.$.acknowledgedBy'] = admin._id;
+            atomicSet['transferHistory.$.acknowledgedAt'] = now;
+            atomicSet.originalMunicipality = report.originalMunicipality || pendingEntry.fromMunicipality;
+            atomicSet.originalMunicipalityName = report.originalMunicipalityName
+                || report.transferHistory?.[0]?.fromMunicipalityName
+                || pendingEntry.fromMunicipalityName;
+            atomicSet.municipality = pendingEntry.toMunicipality;
+            atomicSet.municipalityName = pendingEntry.toMunicipalityName;
+            atomicSet.status = 'transferred';
+        }
+
+        const updatedReport = await Report.findOneAndUpdate(
+            atomicFilter,
+            { $set: atomicSet },
+            { new: true },
+        ).populate('reporter', 'name email pushSubscription notificationPreferences');
+
+        if (!updatedReport) {
+            if (decision === 'approved') {
+                const current = await Report.findById(report._id)
+                    .select('status responders respondedBy transferHistory')
+                    .lean();
+                const stillPending = Array.isArray(current?.transferHistory)
+                    && current.transferHistory.some(
+                        (entry) => String(entry?._id) === String(pendingEntry._id) && entry?.decision === 'pending'
+                    );
+                if (stillPending) {
+                    const hasActiveResponse = current?.status === 'responding'
+                        || (Array.isArray(current?.responders) && current.responders.length > 0)
+                        || Boolean(current?.respondedBy);
+                    return res.status(409).json({
+                        success: false,
+                        message: hasActiveResponse
+                            ? 'Cannot approve transfer: an active response has already started.'
+                            : `Cannot approve transfer: report status is "${current?.status || report.status}".`,
+                    });
+                }
+            }
+            return res.status(409).json({
+                success: false,
+                message: 'Transfer request has already been decided.',
+            });
+        }
+
+        if (typeof updatedReport.populate === 'function') {
+            await updatedReport.populate('transferHistory.transferredBy', 'name role assignedMunicipality');
+            await updatedReport.populate('transferHistory.decidedBy', 'name role assignedMunicipality');
+            await updatedReport.populate('transferHistory.acknowledgedBy', 'name role assignedMunicipality');
+        }
+
+        const updatedEntry = updatedReport.transferHistory?.find(
+            (entry) => String(entry?._id) === String(pendingEntry._id)
+        ) || updatedReport.transferHistory?.[updatedReport.transferHistory.length - 1];
+
+        const io = req.app.get('io');
+        if (io) {
+            const { broadcastReportTransfer, broadcastTransferDecided } = await import('../services/socketService.js');
+            if (decision === 'approved') {
+                broadcastReportTransfer(
+                    io,
+                    updatedReport,
+                    pendingEntry.fromMunicipalityName,
+                    pendingEntry.toMunicipalityName,
+                    pendingEntry.reason,
+                );
+            }
+            broadcastTransferDecided(io, updatedReport, updatedEntry);
+        }
+
+        try {
+            const transferringAdminId = pendingEntry.transferredBy?._id || pendingEntry.transferredBy;
+            if (decision === 'approved') {
+                const [targetResponders, originAdmins] = await Promise.all([
+                    User.find({
+                        role: 'responder',
+                        assignedMunicipality: pendingEntry.toMunicipalityName,
+                    }).select('_id'),
+                    User.find({
+                        role: 'municipal_admin',
+                        assignedMunicipality: pendingEntry.fromMunicipalityName,
+                    }).select('_id'),
+                ]);
+
+                await notifyTransferDecisionRecipients({
+                    recipientIds: targetResponders.map((u) => u._id),
+                    payload: {
+                        type: 'report_transferred',
+                        title: 'Incident Transferred',
+                        message: truncateNotificationMessage(
+                            `Incident at ${updatedReport.address} has been transferred to your municipality from ${pendingEntry.fromMunicipalityName}. Reason: ${pendingEntry.reason}`
+                        ),
+                        data: {
+                            reportId: updatedReport._id,
+                            fromMunicipality: pendingEntry.fromMunicipalityName,
+                            toMunicipality: pendingEntry.toMunicipalityName,
+                            reason: pendingEntry.reason,
+                        },
+                    },
+                    io,
+                });
+
+                const originRecipients = [
+                    ...originAdmins.map((u) => u._id),
+                    transferringAdminId,
+                ].filter((id) => id && String(id) !== String(admin._id));
+
+                await notifyTransferDecisionRecipients({
+                    recipientIds: originRecipients,
+                    payload: {
+                        type: 'report_transfer_approved',
+                        title: 'Transfer Request Approved',
+                        message: `${pendingEntry.toMunicipalityName} approved the transfer of incident at ${updatedReport.address}.`,
+                        data: {
+                            reportId: updatedReport._id,
+                            fromMunicipality: pendingEntry.fromMunicipalityName,
+                            toMunicipality: pendingEntry.toMunicipalityName,
+                            decision: 'approved',
+                        },
+                    },
+                    io,
+                });
+            } else if (decision === 'disapproved') {
+                const originAdmins = await User.find({
+                    role: 'municipal_admin',
+                    assignedMunicipality: pendingEntry.fromMunicipalityName,
+                }).select('_id');
+
+                const originRecipients = [
+                    ...originAdmins.map((u) => u._id),
+                    transferringAdminId,
+                ].filter((id) => id && String(id) !== String(admin._id));
+
+                await notifyTransferDecisionRecipients({
+                    recipientIds: originRecipients,
+                    payload: {
+                        type: 'report_transfer_disapproved',
+                        title: 'Transfer Request Disapproved',
+                        message: truncateNotificationMessage(
+                            `${pendingEntry.toMunicipalityName} disapproved the transfer request for incident at ${updatedReport.address}. Reason: ${trimmedReason}`
+                        ),
+                        data: {
+                            reportId: updatedReport._id,
+                            fromMunicipality: pendingEntry.fromMunicipalityName,
+                            toMunicipality: pendingEntry.toMunicipalityName,
+                            reason: trimmedReason,
+                            decision: 'disapproved',
+                        },
+                    },
+                    io,
+                });
+            } else {
+                const targetAdmins = await User.find({
+                    role: 'municipal_admin',
+                    assignedMunicipality: pendingEntry.toMunicipalityName,
+                }).select('_id');
+
+                await notifyTransferDecisionRecipients({
+                    recipientIds: targetAdmins.map((u) => u._id).filter((id) => String(id) !== String(admin._id)),
+                    payload: {
+                        type: 'report_transfer_cancelled',
+                        title: 'Transfer Request Cancelled',
+                        message: truncateNotificationMessage(
+                            `${pendingEntry.fromMunicipalityName} cancelled the transfer request for incident at ${updatedReport.address}.${trimmedReason ? ` Reason: ${trimmedReason}` : ''}`
+                        ),
+                        data: {
+                            reportId: updatedReport._id,
+                            fromMunicipality: pendingEntry.fromMunicipalityName,
+                            toMunicipality: pendingEntry.toMunicipalityName,
+                            reason: trimmedReason,
+                            decision: 'cancelled',
+                        },
+                    },
+                    io,
+                });
+            }
+        } catch (notificationError) {
+            console.error('Failed to send transfer decision notifications:', notificationError);
+        }
+
+        const responseMessage = decision === 'approved'
+            ? `Transfer request approved. Incident assigned to ${pendingEntry.toMunicipalityName}.`
+            : decision === 'disapproved'
+                ? `Transfer request disapproved. Incident remains with ${pendingEntry.fromMunicipalityName}.`
+                : 'Transfer request cancelled.';
+
+        return res.json({
             success: true,
-            message: 'Transfer acknowledged successfully',
-            data: report,
+            message: responseMessage,
+            data: updatedReport,
         });
     } catch (error) {
-        console.error('Acknowledge transfer error:', error);
-        res.status(500).json({
+        console.error('Decide transfer error:', error);
+        return res.status(500).json({
             success: false,
-            message: 'Failed to acknowledge transfer',
+            message: 'Failed to process transfer decision',
         });
     }
 };
@@ -2894,5 +3157,5 @@ export default {
     deleteUser,
     getDashboardStats,
     transferReport,
-    acknowledgeTransfer,
+    decideTransfer,
 };

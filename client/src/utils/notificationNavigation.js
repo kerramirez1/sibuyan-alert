@@ -103,7 +103,10 @@ export const buildNotificationTarget = (notification, role) => {
             return role === 'responder'
                 ? buildOperationalReportTarget(notification, 'dispatch-queue')
                 : buildOperationalReportTarget(notification);
-        case 'report_transfer_acknowledged':
+        case 'report_transfer_requested':
+        case 'report_transfer_approved':
+        case 'report_transfer_disapproved':
+        case 'report_transfer_cancelled':
             return buildOperationalReportTarget(notification);
         case 'reporter_verified':
         case 'reporter_rejected':

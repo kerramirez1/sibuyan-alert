@@ -564,27 +564,47 @@ const DashboardPage = () => {
         }
     }, [dashboardCacheKey, isResponder, navigate, user]);
 
-    // Acknowledging a transfer is the receiving municipality's first act on an
-    // incident handed to it: it is the moment the record stops reading as
-    // "waiting on us". Same shape as `handleMapRespond` — call, refetch, hand the
-    // message back — because the map's footer reports the result the same way for
-    // every panel action.
-    const handleMapAcknowledgeTransfer = useCallback(async (report) => {
+    // Deciding a pending transfer (approve, disapprove, or cancel) updates the
+    // incident's transfer lifecycle and refreshes the dashboard list.
+    const handleMapDecideTransfer = useCallback(async (report, { decision, reason } = {}) => {
         if (!isAdmin || !report?._id) {
             return { ok: false, message: 'Administrator action only' };
         }
 
         try {
-            const response = await adminAPI.acknowledgeTransfer(report._id);
+            const response = await adminAPI.decideTransfer(report._id, {
+                decision,
+                ...(reason !== undefined ? { reason } : {}),
+            });
             const refreshedReports = await fetchAllReportPages(adminAPI.getReports);
             setReports(refreshedReports);
             setCachedData(dashboardCacheKey, refreshedReports);
 
-            return { ok: true, message: response.data?.message || 'Transfer acknowledged' };
+            const defaultMessages = {
+                approved: 'Transfer request approved',
+                disapproved: 'Transfer request disapproved',
+                cancelled: 'Transfer request cancelled',
+            };
+            return {
+                ok: true,
+                message: response.data?.message || defaultMessages[decision] || 'Transfer decision recorded',
+            };
         } catch (error) {
-            return { ok: false, message: error.response?.data?.message || 'Failed to acknowledge transfer' };
+            return { ok: false, message: error.response?.data?.message || 'Failed to update transfer request' };
         }
     }, [dashboardCacheKey, isAdmin]);
+
+    const handleMapApproveTransfer = useCallback((report) => (
+        handleMapDecideTransfer(report, { decision: 'approved' })
+    ), [handleMapDecideTransfer]);
+
+    const handleMapDisapproveTransfer = useCallback((report, reason) => (
+        handleMapDecideTransfer(report, { decision: 'disapproved', reason })
+    ), [handleMapDecideTransfer]);
+
+    const handleMapCancelTransfer = useCallback((report) => (
+        handleMapDecideTransfer(report, { decision: 'cancelled' })
+    ), [handleMapDecideTransfer]);
 
     const handleMapResolve = useCallback(async (report) => {
         if (!isResponder || !report?._id) {
@@ -721,6 +741,11 @@ const DashboardPage = () => {
         }
         loadDashboardReports();
     }, [loadDashboardReports, dashboardCacheKey]);
+
+    const loadDashboardReportsRef = useRef(loadDashboardReports);
+    useEffect(() => {
+        loadDashboardReportsRef.current = loadDashboardReports;
+    }, [loadDashboardReports]);
 
     // Resync from the server after a socket reconnect so events missed while
     // offline self-heal without requiring a page refresh.
@@ -962,6 +987,20 @@ const DashboardPage = () => {
             updateLoadedReporterOverviewReport(normalized);
             pulseReport(normalized?._id);
         });
+        const unsubTransferRequested = subscribe('transferRequested', (data) => {
+            if (!data || typeof data !== 'object') return;
+            if (isOperationalUser) {
+                loadDashboardReportsRef.current?.({ silent: true, force: true });
+            }
+            if (data?.id) pulseReport(data.id);
+        });
+        const unsubTransferDecided = subscribe('transferDecided', (data) => {
+            if (!data || typeof data !== 'object') return;
+            if (isOperationalUser) {
+                loadDashboardReportsRef.current?.({ silent: true, force: true });
+            }
+            if (data?.decision === 'approved' && data?.id) pulseReport(data.id);
+        });
         const unsub9 = subscribe('reportRejectedUpdate', (data) => {
             if (!data || typeof data !== 'object') return;
             const rejectedId = data?.id ?? data?._id;
@@ -991,6 +1030,8 @@ const DashboardPage = () => {
             unsubResolutionDetails();
             unsub4();
             unsub8();
+            unsubTransferRequested();
+            unsubTransferDecided();
             unsub9();
             unsubReporterRejected();
             pulseTimeoutsRef.current.forEach((timeout) => window.clearTimeout(timeout));
@@ -1171,7 +1212,10 @@ const DashboardPage = () => {
                     setResponderMapFilter={setResponderMapFilter}
                     canCurrentResponderResolve={canCurrentResponderResolve}
                     handleMapRespond={handleMapRespond}
-                    handleMapAcknowledgeTransfer={handleMapAcknowledgeTransfer}
+                    handleMapDecideTransfer={handleMapDecideTransfer}
+                    handleMapApproveTransfer={handleMapApproveTransfer}
+                    handleMapDisapproveTransfer={handleMapDisapproveTransfer}
+                    handleMapCancelTransfer={handleMapCancelTransfer}
                     handleMapResolve={handleMapResolve}
                     handleMapVerify={handleMapVerify}
                     handleMapReject={handleMapReject}

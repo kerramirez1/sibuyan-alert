@@ -173,13 +173,17 @@ const MapIncidentDetails = ({
     canResolve = false,
     canVerify = false,
     canReject = false,
-    canAcknowledgeTransfer = false,
+    canApproveTransfer = false,
+    canDisapproveTransfer = false,
+    canCancelTransfer = false,
     actionLoading = false,
     onRespond,
     onResolve,
     onVerify,
     onReject,
-    onAcknowledgeTransfer,
+    onApproveTransfer,
+    onDisapproveTransfer,
+    onCancelTransfer,
     onToggleExpand,
     onClose: _onClose,
     onBack,
@@ -190,6 +194,8 @@ const MapIncidentDetails = ({
     const details = getIncidentDetailViewModel(displayedReport);
     const [viewerItem, setViewerItem] = useState(null);
     const [isDescriptionExpanded, setIsDescriptionExpanded] = useState(false);
+    const [showDisapproveForm, setShowDisapproveForm] = useState(false);
+    const [disapproveReason, setDisapproveReason] = useState('');
 
     const isDescriptionLong = Boolean(details.description && details.description.length > 120);
 
@@ -204,6 +210,8 @@ const MapIncidentDetails = ({
     useEffect(() => {
         setViewerItem(null);
         setIsDescriptionExpanded(false);
+        setShowDisapproveForm(false);
+        setDisapproveReason('');
     }, [incidentId]);
 
     if (!displayedReport && !operational.loading) {
@@ -243,10 +251,19 @@ const MapIncidentDetails = ({
         && !hasReportedCasualties(displayedReport)
         ? getSelfDispatchWaitMs(displayedReport, selfDispatchNow)
         : 0;
-    // Acknowledge counts as an action on its own: for the receiving municipality's
-    // administrator it is the only button a transferred incident offers, so
-    // leaving it out of this test would hide the footer that carries it.
-    const hasActions = Boolean(canRespond || canResolve || canVerify || canReject || canAcknowledgeTransfer || selfDispatchWaitMs > 0);
+    // Transfer decisions and cancellation count as actions on their own:
+    // for the receiving municipality's administrator Approve/Disapprove may be
+    // the only actions a pending transfer offers.
+    const hasActions = Boolean(
+        canRespond
+        || canResolve
+        || canVerify
+        || canReject
+        || canApproveTransfer
+        || canDisapproveTransfer
+        || canCancelTransfer
+        || selfDispatchWaitMs > 0
+    );
 
     const normalizedCasualties = normalizeCasualties(displayedReport?.casualties);
     const { injured, fatalities, missing, injuredNum, fatalitiesNum, missingNum, isAllZeroOrUnrecorded } = normalizedCasualties;
@@ -682,18 +699,77 @@ const MapIncidentDetails = ({
                             </Button>
                         )}
 
-                        {/* Sits with the other admin verbs, after Reject, which is
-                            the order the incident queue uses for the same button:
-                            one action, one place in a reader's scan. */}
-                        {canAcknowledgeTransfer && (
+                        {canApproveTransfer && (
                             <Button
-                                onClick={() => onAcknowledgeTransfer?.(displayedReport)}
+                                onClick={() => onApproveTransfer?.(displayedReport)}
                                 loading={actionLoading}
                                 loadingLabel="Please wait..."
                                 className="w-full sm:w-auto text-xs min-h-[44px] sm:min-h-8"
                             >
-                                Acknowledge transfer
+                                Approve
                             </Button>
+                        )}
+
+                        {canDisapproveTransfer && !showDisapproveForm && (
+                            <Button
+                                variant="dangerOutline"
+                                onClick={() => setShowDisapproveForm(true)}
+                                loading={actionLoading}
+                                loadingLabel="Please wait..."
+                                className="w-full sm:w-auto text-xs min-h-[44px] sm:min-h-8"
+                            >
+                                Disapprove
+                            </Button>
+                        )}
+
+                        {canCancelTransfer && (
+                            <Button
+                                variant="secondary"
+                                onClick={() => onCancelTransfer?.(displayedReport)}
+                                loading={actionLoading}
+                                loadingLabel="Please wait..."
+                                className="w-full sm:w-auto text-xs min-h-[44px] sm:min-h-8"
+                            >
+                                Cancel request
+                            </Button>
+                        )}
+
+                        {canDisapproveTransfer && showDisapproveForm && (
+                            <div className="w-full rounded-lg border border-gray-200 bg-white p-3 dark:border-white/10 dark:bg-white/[0.04]">
+                                <label className="block text-xs font-semibold text-gray-800 dark:text-gray-200">
+                                    Disapproval reason (10–1000 characters)
+                                    <textarea
+                                        value={disapproveReason}
+                                        onChange={(event) => setDisapproveReason(event.target.value)}
+                                        rows={2}
+                                        maxLength={1000}
+                                        placeholder="Explain why the transfer request is disapproved"
+                                        className="mt-1.5 w-full resize-none rounded-lg border border-gray-300 bg-white p-2 text-xs text-gray-900 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-100 dark:border-white/15 dark:bg-black/20 dark:text-gray-100"
+                                    />
+                                </label>
+                                <div className="mt-2 flex flex-wrap justify-end gap-2">
+                                    <Button
+                                        variant="secondary"
+                                        onClick={() => {
+                                            setShowDisapproveForm(false);
+                                            setDisapproveReason('');
+                                        }}
+                                        disabled={actionLoading}
+                                        className="text-xs min-h-[36px]"
+                                    >
+                                        Cancel
+                                    </Button>
+                                    <Button
+                                        variant="danger"
+                                        onClick={() => onDisapproveTransfer?.(displayedReport, disapproveReason.trim())}
+                                        loading={actionLoading}
+                                        disabled={disapproveReason.trim().length < 10 || disapproveReason.trim().length > 1000}
+                                        className="text-xs min-h-[36px]"
+                                    >
+                                        Confirm disapproval
+                                    </Button>
+                                </div>
+                            </div>
                         )}
 
                         {selfDispatchWaitMs > 0 && (

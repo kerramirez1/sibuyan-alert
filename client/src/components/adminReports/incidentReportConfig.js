@@ -131,8 +131,8 @@ export const hasResponderAssigned = (report) => (
  * summaries carry a names-only `transferTrail` — the same split `getTransferOrigin`
  * and `hasTransferTrail` already handle. Reading only the first, as this did, made
  * every summary look untransferred: the queue row and the map's incident pane
- * could both name the transferring municipality and still refuse to acknowledge
- * it, because the capability never found a transfer to acknowledge.
+ * could both name the transferring municipality and still withhold transfer
+ * decision actions, because the capability never found a transfer to decide.
  */
 export const getLatestTransfer = (report) => {
     if (Array.isArray(report?.transferHistory) && report.transferHistory.length > 0) {
@@ -142,6 +142,30 @@ export const getLatestTransfer = (report) => {
         return report.transferTrail[report.transferTrail.length - 1];
     }
     return null;
+};
+
+/**
+ * Decision state of a transfer entry. Legacy entries without a `decision`
+ * field were already executed immediately and are treated as `'approved'`.
+ */
+export const getTransferDecision = (transfer, report = null) => {
+    if (!transfer) return null;
+    if (!transfer.decision) return 'approved';
+    if (
+        transfer.decision === 'pending'
+        && (
+            Boolean(transfer.acknowledgedAt)
+            || Boolean(transfer.decidedAt)
+            || (
+                Boolean(transfer.toMunicipalityName)
+                && Boolean(report?.municipalityName)
+                && normalizeMunicipalityKey(report.municipalityName) === normalizeMunicipalityKey(transfer.toMunicipalityName)
+            )
+        )
+    ) {
+        return 'approved';
+    }
+    return transfer.decision;
 };
 
 export const isAssignedResponder = (user, report) => {
@@ -207,11 +231,16 @@ export const getIncidentCapabilities = (user, report, now = new Date()) => {
     const withinResponderScope = isWithinResponderScope(user, report);
     const assignedResponder = isAssignedResponder(user, report);
     const latestTransfer = getLatestTransfer(report);
+    const latestTransferDecision = getTransferDecision(latestTransfer, report);
+    const hasPendingTransfer = latestTransferDecision === 'pending';
+    const userMunicipalityKey = normalizeMunicipalityKey(user?.assignedMunicipality);
+    const targetMunicipalityKey = normalizeMunicipalityKey(latestTransfer?.toMunicipalityName);
     const isTargetMunicipalAdmin = (
         user?.role === 'municipal_admin'
         && Boolean(user.assignedMunicipality)
-        && latestTransfer?.toMunicipalityName === user.assignedMunicipality
-        && report?.municipalityName === user.assignedMunicipality
+        && Boolean(userMunicipalityKey)
+        && hasPendingTransfer
+        && targetMunicipalityKey === userMunicipalityKey
     );
 
     const hasActiveResponse = (
@@ -227,11 +256,14 @@ export const getIncidentCapabilities = (user, report, now = new Date()) => {
         canTransfer: isAdmin
             && withinAdminScope
             && ADMIN_TRANSFERABLE_STATUSES.includes(status)
-            && !hasActiveResponse,
-        canAcknowledgeTransfer: isTargetMunicipalAdmin && !latestTransfer?.acknowledgedAt,
+            && !hasActiveResponse
+            && !hasPendingTransfer,
+        canApproveTransfer: isTargetMunicipalAdmin,
+        canDisapproveTransfer: isTargetMunicipalAdmin,
+        canCancelTransfer: isAdmin && withinAdminScope && hasPendingTransfer,
         canDelete: isAdmin && withinAdminScope && Boolean(report),
         // Origin admin may remove a transferred-out read-only copy from their
-        // own queue at any downstream status (an acknowledged transfer keeps
+        // own queue at any downstream status (an approved transfer keeps
         // e.g. responding/resolved). The owning municipality is unaffected
         // (server-enforced).
         canDismiss: isAdmin

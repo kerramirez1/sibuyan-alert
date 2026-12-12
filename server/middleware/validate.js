@@ -387,8 +387,39 @@ export const validateTransferReport = [
     handleValidationErrors,
 ];
 
-export const validateAcknowledgeTransfer = [
+export const validateTransferDecision = [
     param('id')
         .isMongoId().withMessage('Invalid report ID'),
+    body('decision')
+        .notEmpty().withMessage('Decision is required')
+        .isIn(['approved', 'disapproved', 'cancelled'])
+        .withMessage('Decision must be approved, disapproved, or cancelled'),
+    body('reason')
+        .custom((value, { req }) => {
+            const decision = req.body?.decision;
+            if (value === undefined || value === null) {
+                if (decision === 'disapproved') {
+                    throw new Error('Disapproval reason is required');
+                }
+                return true;
+            }
+            if (typeof value !== 'string') {
+                throw new Error('Reason must be a string');
+            }
+            const trimmed = value.trim();
+            req.body.reason = trimmed;
+            if (decision === 'disapproved') {
+                if (!trimmed) {
+                    throw new Error('Disapproval reason is required');
+                }
+                if (trimmed.length < 10) {
+                    throw new Error('Reason must be at least 10 characters long');
+                }
+            }
+            if (trimmed.length > 1000) {
+                throw new Error('Reason cannot exceed 1000 characters');
+            }
+            return true;
+        }),
     handleValidationErrors,
 ];

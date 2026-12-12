@@ -73,7 +73,9 @@ const createProps = (overrides = {}) => ({
     setResponderMapFilter: vi.fn(),
     canCurrentResponderResolve: vi.fn(() => true),
     handleMapRespond: vi.fn(),
-    handleMapAcknowledgeTransfer: vi.fn(),
+    handleMapApproveTransfer: vi.fn(),
+    handleMapDisapproveTransfer: vi.fn(),
+    handleMapCancelTransfer: vi.fn(),
     handleMapResolve: vi.fn(),
     setSearchParams: vi.fn(),
     mapSummaryPanel: '',
@@ -141,8 +143,10 @@ describe('DashboardMapWorkspace permissions', () => {
         expect(props.setResponderMapFilter).toHaveBeenCalledWith('resolved');
     });
 
-    test('offers the transfer acknowledgement to the receiving municipality only', () => {
-        const handleMapAcknowledgeTransfer = vi.fn();
+    test('offers transfer decision actions to receiving and originating municipalities appropriately', () => {
+        const handleMapApproveTransfer = vi.fn();
+        const handleMapDisapproveTransfer = vi.fn();
+        const handleMapCancelTransfer = vi.fn();
         renderWorkspace(createProps({
             user: {
                 _id: 'admin-1',
@@ -152,40 +156,41 @@ describe('DashboardMapWorkspace permissions', () => {
             },
             isAdmin: true,
             isReporter: false,
-            handleMapAcknowledgeTransfer,
+            handleMapApproveTransfer,
+            handleMapDisapproveTransfer,
+            handleMapCancelTransfer,
         }));
 
         const mapProps = mapPropsSpy.mock.lastCall[0];
-        expect(mapProps.canAcknowledgeTransfer).toBe(true);
-        expect(mapProps.onAcknowledgeTransferToReport).toBe(handleMapAcknowledgeTransfer);
+        expect(mapProps.canDecideTransfer).toBe(true);
+        expect(mapProps.onApproveTransferToReport).toBe(handleMapApproveTransfer);
+        expect(mapProps.onDisapproveTransferToReport).toBe(handleMapDisapproveTransfer);
+        expect(mapProps.onCancelTransferToReport).toBe(handleMapCancelTransfer);
 
-        // The summary shape the map actually receives — a names-only trail and no
-        // `transferHistory`. Feeding this fixture the full detail shape is how the
-        // button stayed hidden on a real transferred incident while every test here
-        // stayed green.
         const awaiting = {
-            _id: 'transferred-1',
+            _id: 'pending-transfer-1',
+            status: 'verified',
+            municipalityName: 'Cajidiocan',
+            physicalMunicipalityName: 'Cajidiocan',
+            transferTrail: [{ fromMunicipalityName: 'Cajidiocan', toMunicipalityName: 'Magdiwang', decision: 'pending', acknowledgedAt: null }],
+        };
+        expect(mapProps.canApproveTransferReport(awaiting)).toBe(true);
+        expect(mapProps.canDisapproveTransferReport(awaiting)).toBe(true);
+        expect(mapProps.canCancelTransferReport(awaiting)).toBe(false);
+
+        expect(mapProps.canApproveTransferReport({
+            ...awaiting,
             status: 'transferred',
             municipalityName: 'Magdiwang',
-            physicalMunicipalityName: 'Cajidiocan',
-            transferTrail: [{ toMunicipalityName: 'Magdiwang', acknowledgedAt: null }],
-        };
-        expect(mapProps.canAcknowledgeTransferReport(awaiting)).toBe(true);
-        // Acknowledging is the receiving municipality's act and a one-shot one, so
-        // a transfer already answered, and one addressed to somebody else, are both
-        // outside this administrator's reach.
-        expect(mapProps.canAcknowledgeTransferReport({
-            ...awaiting,
-            transferTrail: [{ toMunicipalityName: 'Magdiwang', acknowledgedAt: new Date() }],
+            transferTrail: [{ fromMunicipalityName: 'Cajidiocan', toMunicipalityName: 'Magdiwang', decision: 'approved', acknowledgedAt: new Date() }],
         })).toBe(false);
-        expect(mapProps.canAcknowledgeTransferReport({
+        expect(mapProps.canApproveTransferReport({
             ...awaiting,
-            municipalityName: 'Cajidiocan',
-            transferTrail: [{ toMunicipalityName: 'Cajidiocan', acknowledgedAt: null }],
+            transferTrail: [{ fromMunicipalityName: 'Magdiocan', toMunicipalityName: 'Cajidiocan', decision: 'pending', acknowledgedAt: null }],
         })).toBe(false);
     });
 
-    test('withholds the transfer acknowledgement from responders', () => {
+    test('withholds transfer decision actions from responders', () => {
         renderWorkspace(createProps({
             user: { _id: 'resp-1', role: 'responder', agency: 'MDRRMO', assignedMunicipality: 'Magdiwang' },
             isAdmin: false,
@@ -194,12 +199,12 @@ describe('DashboardMapWorkspace permissions', () => {
         }));
 
         const mapProps = mapPropsSpy.mock.lastCall[0];
-        expect(mapProps.canAcknowledgeTransfer).toBe(false);
-        expect(mapProps.canAcknowledgeTransferReport({
-            _id: 'transferred-1',
-            status: 'transferred',
-            municipalityName: 'Magdiwang',
-            transferTrail: [{ toMunicipalityName: 'Magdiwang', acknowledgedAt: null }],
+        expect(mapProps.canDecideTransfer).toBe(false);
+        expect(mapProps.canApproveTransferReport({
+            _id: 'pending-transfer-1',
+            status: 'verified',
+            municipalityName: 'Cajidiocan',
+            transferTrail: [{ fromMunicipalityName: 'Cajidiocan', toMunicipalityName: 'Magdiwang', decision: 'pending', acknowledgedAt: null }],
         })).toBe(false);
     });
 

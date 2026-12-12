@@ -4,7 +4,8 @@ import {
     broadcastReportResolved,
     broadcastReportVerified,
     broadcastReportTransfer,
-    broadcastTransferAcknowledged,
+    broadcastTransferRequested,
+    broadcastTransferDecided,
 } from '../services/socketService.js';
 
 const createIo = () => {
@@ -189,38 +190,75 @@ describe('socket report lifecycle events', () => {
         expect(publicPayload).not.toHaveProperty('transferReason');
     });
 
-    test('broadcasts transfer acknowledgment without changing lifecycle status', () => {
+    test('broadcasts transferRequested only to origin and target municipality rooms with exact payload', () => {
         const io = createIo();
         const report = {
             _id: 'report1',
-            status: 'responding',
+            status: 'verified',
             municipalityName: 'Cajidiocan',
         };
-        const transfer = {
+        const entry = {
             _id: 'transfer1',
-            fromMunicipalityName: 'Magdiwang',
-            toMunicipalityName: 'Cajidiocan',
-            acknowledgedAt: new Date('2026-07-17T10:15:00Z'),
-        };
-        const municipalAdmin = {
-            _id: 'admin1',
-            name: 'Cajidiocan Admin',
-            role: 'municipal_admin',
-            assignedMunicipality: 'Cajidiocan',
+            fromMunicipalityName: 'Cajidiocan',
+            toMunicipalityName: 'Magdiwang',
+            decision: 'pending',
         };
 
-        broadcastTransferAcknowledged(io, report, transfer, municipalAdmin);
+        broadcastTransferRequested(io, report, entry);
 
-        expect(io.emit).not.toHaveBeenCalledWith('reportTransferAcknowledged', expect.anything());
-        expect(io.to).toHaveBeenCalledWith('municipality_Magdiwang');
-        expect(io.roomTo).toHaveBeenCalledWith('municipality_Cajidiocan');
-        expect(io.roomEmit).toHaveBeenCalledWith('reportTransferAcknowledged', {
+        expect(io.emit).not.toHaveBeenCalled();
+        const targetedRooms = [
+            ...io.to.mock.calls.map(([room]) => room),
+            ...io.roomTo.mock.calls.map(([room]) => room),
+        ];
+        expect(targetedRooms).toEqual(['municipality_Cajidiocan', 'municipality_Magdiwang']);
+        expect(targetedRooms.some((room) => room.endsWith('_responders'))).toBe(false);
+        expect(io.roomEmit).toHaveBeenCalledTimes(1);
+        expect(io.roomEmit).toHaveBeenCalledWith('transferRequested', {
             id: 'report1',
-            status: 'responding',
+            status: 'verified',
             municipalityName: 'Cajidiocan',
-            transferId: 'transfer1',
-            acknowledgedAt: transfer.acknowledgedAt,
-            acknowledgedBy: municipalAdmin,
+            fromMunicipalityName: 'Cajidiocan',
+            toMunicipalityName: 'Magdiwang',
+            decision: 'pending',
+        });
+    });
+
+    test.each([
+        ['approved', 'transferred', 'Magdiwang'],
+        ['disapproved', 'verified', 'Cajidiocan'],
+        ['cancelled', 'verified', 'Cajidiocan'],
+    ])('broadcasts transferDecided (%s) only to origin and target municipality rooms with exact payload', (decision, status, municipalityName) => {
+        const io = createIo();
+        const report = {
+            _id: 'report1',
+            status,
+            municipalityName,
+        };
+        const entry = {
+            _id: 'transfer1',
+            fromMunicipalityName: 'Cajidiocan',
+            toMunicipalityName: 'Magdiwang',
+            decision,
+        };
+
+        broadcastTransferDecided(io, report, entry);
+
+        expect(io.emit).not.toHaveBeenCalled();
+        const targetedRooms = [
+            ...io.to.mock.calls.map(([room]) => room),
+            ...io.roomTo.mock.calls.map(([room]) => room),
+        ];
+        expect(targetedRooms).toEqual(['municipality_Cajidiocan', 'municipality_Magdiwang']);
+        expect(targetedRooms.some((room) => room.endsWith('_responders'))).toBe(false);
+        expect(io.roomEmit).toHaveBeenCalledTimes(1);
+        expect(io.roomEmit).toHaveBeenCalledWith('transferDecided', {
+            id: 'report1',
+            status,
+            municipalityName,
+            fromMunicipalityName: 'Cajidiocan',
+            toMunicipalityName: 'Magdiwang',
+            decision,
         });
     });
 });

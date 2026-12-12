@@ -86,15 +86,27 @@ describe('municipality-scoped incident notification deep links', () => {
         expect(Report.find).toHaveBeenCalledWith(expect.objectContaining({
             _id: reportId,
             $and: [{
-                $and: [
+                $or: [
                     {
-                        $or: [
-                            { municipalityName: 'Cajidiocan' },
-                            { originalMunicipalityName: 'Cajidiocan' },
-                            { 'transferHistory.fromMunicipalityName': 'Cajidiocan' },
+                        $and: [
+                            {
+                                $or: [
+                                    { municipalityName: 'Cajidiocan' },
+                                    { originalMunicipalityName: 'Cajidiocan' },
+                                    { 'transferHistory.fromMunicipalityName': 'Cajidiocan' },
+                                ],
+                            },
+                            { hiddenFromMunicipalities: { $ne: 'Cajidiocan' } },
                         ],
                     },
-                    { hiddenFromMunicipalities: { $ne: 'Cajidiocan' } },
+                    {
+                        transferHistory: {
+                            $elemMatch: {
+                                toMunicipalityName: 'Cajidiocan',
+                                decision: 'pending',
+                            },
+                        },
+                    },
                 ],
             }],
         }));

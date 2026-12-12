@@ -222,17 +222,15 @@ const MapView = ({
     onVerifyToReport = null,
     onRejectToReport = null,
     /**
-     * Acknowledge a transfer into the viewer's own municipality.
-     *
-     * Same split as `canVerify` / `canVerifyReport`: the base flag is the role,
-     * the predicate decides the record. Acknowledging is admin-only, scoped to
-     * the receiving municipality and available exactly once, so the predicate
-     * carries all three — the caller passes `getIncidentCapabilities`, which the
-     * incident queue already uses, rather than a second rule that could drift.
+     * Decide or cancel a pending transfer request on an incident.
      */
-    canAcknowledgeTransfer = false,
-    canAcknowledgeTransferReport = null,
-    onAcknowledgeTransferToReport = null,
+    canDecideTransfer = false,
+    canApproveTransferReport = null,
+    canDisapproveTransferReport = null,
+    canCancelTransferReport = null,
+    onApproveTransferToReport = null,
+    onDisapproveTransferToReport = null,
+    onCancelTransferToReport = null,
     viewerRole = 'guest',
     viewer = null,
     showDataState = false,
@@ -855,9 +853,20 @@ const MapView = ({
             return;
         }
 
+        const latestDecision = (report) => {
+            const list = Array.isArray(report?.transferHistory) && report.transferHistory.length
+                ? report.transferHistory
+                : report?.transferTrail;
+            const last = Array.isArray(list) && list.length ? list[list.length - 1] : null;
+            return last?.decision || (last ? 'approved' : '');
+        };
         const changed = (oldReport, liveReport) => (
             Boolean(liveReport)
-            && (liveReport.status !== oldReport?.status || liveReport.updatedAt !== oldReport?.updatedAt)
+            && (
+                liveReport.status !== oldReport?.status
+                || liveReport.updatedAt !== oldReport?.updatedAt
+                || latestDecision(liveReport) !== latestDecision(oldReport)
+            )
         );
         if (mapModal.type === 'report') {
             const live = liveById.get(idOf(mapModal.data));
@@ -874,8 +883,12 @@ const MapView = ({
                             && (!canVerifyReport || canVerifyReport(live)),
                         canReject: canVerify && live.status === 'pending'
                             && (!canVerifyReport || canVerifyReport(live)),
-                        canAcknowledgeTransfer: canAcknowledgeTransfer
-                            && (!canAcknowledgeTransferReport || canAcknowledgeTransferReport(live)),
+                        canApproveTransfer: canDecideTransfer
+                            && Boolean(canApproveTransferReport?.(live)),
+                        canDisapproveTransfer: canDecideTransfer
+                            && Boolean(canDisapproveTransferReport?.(live)),
+                        canCancelTransfer: canDecideTransfer
+                            && Boolean(canCancelTransferReport?.(live)),
                     };
                 });
             }
@@ -888,7 +901,20 @@ const MapView = ({
                 ));
             }
         }
-    }, [closeMapSelection, mapModal, reports, canRespond, canResolve, canVerify, canAcknowledgeTransfer, canResolveReport, canVerifyReport, canAcknowledgeTransferReport]);
+    }, [
+        closeMapSelection,
+        mapModal,
+        reports,
+        canRespond,
+        canResolve,
+        canVerify,
+        canDecideTransfer,
+        canResolveReport,
+        canVerifyReport,
+        canApproveTransferReport,
+        canDisapproveTransferReport,
+        canCancelTransferReport,
+    ]);
 
     useEffect(() => {
         let active = true;
@@ -1790,8 +1816,9 @@ const MapView = ({
                 const canVerifyThisReport = canVerify &&
                     report.status === 'pending' &&
                     (!canVerifyReport || canVerifyReport(report));
-                const canAcknowledgeThisReport = canAcknowledgeTransfer
-                    && (!canAcknowledgeTransferReport || canAcknowledgeTransferReport(report));
+                const canApproveThisTransfer = canDecideTransfer && Boolean(canApproveTransferReport?.(report));
+                const canDisapproveThisTransfer = canDecideTransfer && Boolean(canDisapproveTransferReport?.(report));
+                const canCancelThisTransfer = canDecideTransfer && Boolean(canCancelTransferReport?.(report));
                 const markerColor = getReportMarkerColor(report);
                 const isRespondingDot = report.status === 'responding';
                 // Identity: same location + same set of reports = same marker.
@@ -1819,10 +1846,9 @@ const MapView = ({
                     canRespondToThisReport,
                     canResolveThisReport,
                     canVerifyThisReport,
-                    // Acknowledging does not move the status, so an acknowledged
-                    // transfer would otherwise keep the pin it was built with and
-                    // go on offering the button it has already used.
-                    canAcknowledgeThisReport,
+                    canApproveThisTransfer,
+                    canDisapproveThisTransfer,
+                    canCancelThisTransfer,
                 ].join('::');
 
                 const existing = existingMarkers.get(key);
@@ -1877,7 +1903,17 @@ const MapView = ({
                             setMapModal({ type: 'reportGroup', data: groupedReports });
                             return;
                         }
-                        setMapModal({ type: 'report', data: report, canRespond: canRespondToThisReport, canResolve: canResolveThisReport, canVerify: canVerifyThisReport, canReject: canVerifyThisReport, canAcknowledgeTransfer: canAcknowledgeThisReport });
+                        setMapModal({
+                            type: 'report',
+                            data: report,
+                            canRespond: canRespondToThisReport,
+                            canResolve: canResolveThisReport,
+                            canVerify: canVerifyThisReport,
+                            canReject: canVerifyThisReport,
+                            canApproveTransfer: canApproveThisTransfer,
+                            canDisapproveTransfer: canDisapproveThisTransfer,
+                            canCancelTransfer: canCancelThisTransfer,
+                        });
                     };
                     // A preview pin is visual-only: no click, Enter, or Space
                     // handler, so it can never open the details popup, change
@@ -1912,7 +1948,7 @@ const MapView = ({
         });
         reportMarkersRef.current = nextMarkers;
 
-    }, [filteredReports, mapReady, mode, performanceProfile, canRespond, canResolve, canResolveReport, canVerify, canVerifyReport, canAcknowledgeTransfer, canAcknowledgeTransferReport, selectOperationalMarker]);
+    }, [filteredReports, mapReady, mode, performanceProfile, canRespond, canResolve, canResolveReport, canVerify, canVerifyReport, canDecideTransfer, canApproveTransferReport, canDisapproveTransferReport, canCancelTransferReport, selectOperationalMarker]);
 
     // Fresh-event pulse: toggle the temporary ring on markers touched by the
     // latest socket events. Runs after the marker sync above (same deps plus
@@ -1923,7 +1959,7 @@ const MapView = ({
             const shouldPulse = (entry.ids || []).some((id) => pulsing.has(String(id)));
             entry.element?.classList?.toggle('map-marker--fresh', shouldPulse);
         });
-    }, [pulseReportIds, filteredReports, mapReady, canRespond, canResolve, canResolveReport, canVerify, canVerifyReport, canAcknowledgeTransfer, canAcknowledgeTransferReport, selectOperationalMarker]);
+    }, [pulseReportIds, filteredReports, mapReady, canRespond, canResolve, canResolveReport, canVerify, canVerifyReport, canDecideTransfer, canApproveTransferReport, canDisapproveTransferReport, canCancelTransferReport, selectOperationalMarker]);
 
     // Risk zones use focused HTML pins so the imagery remains unobstructed.
     // Markers are diffed by zone identity: unchanged zones keep their live DOM
@@ -2276,19 +2312,41 @@ const MapView = ({
         setActionLoading(false);
     };
 
-    // Closes like its siblings, and for a reason beyond symmetry: this panel holds
-    // a snapshot of the report, so leaving it open after acknowledging would show
-    // the button again for an act that is already done. The refreshed list behind
-    // it is what a reader should be looking at.
-    const handleAcknowledgeTransferFromModal = async (report) => {
-        if (!onAcknowledgeTransferToReport) return;
+    const handleApproveTransferFromModal = async (report) => {
+        if (!onApproveTransferToReport) return;
         setActionLoading(true);
-        const result = await onAcknowledgeTransferToReport(report);
+        const result = await onApproveTransferToReport(report);
         if (result?.ok) {
-            toast.success(result.message || 'Transfer acknowledged');
+            toast.success(result.message || 'Transfer request approved');
             closeMapSelection();
         } else {
-            toast.error(result?.message || 'Failed to acknowledge transfer');
+            toast.error(result?.message || 'Failed to approve transfer request');
+        }
+        setActionLoading(false);
+    };
+
+    const handleDisapproveTransferFromModal = async (report, reason) => {
+        if (!onDisapproveTransferToReport) return;
+        setActionLoading(true);
+        const result = await onDisapproveTransferToReport(report, reason);
+        if (result?.ok) {
+            toast.success(result.message || 'Transfer request disapproved');
+            closeMapSelection();
+        } else {
+            toast.error(result?.message || 'Failed to disapprove transfer request');
+        }
+        setActionLoading(false);
+    };
+
+    const handleCancelTransferFromModal = async (report) => {
+        if (!onCancelTransferToReport) return;
+        setActionLoading(true);
+        const result = await onCancelTransferToReport(report);
+        if (result?.ok) {
+            toast.success(result.message || 'Transfer request cancelled');
+            closeMapSelection();
+        } else {
+            toast.error(result?.message || 'Failed to cancel transfer request');
         }
         setActionLoading(false);
     };
@@ -2441,13 +2499,17 @@ const MapView = ({
                             canResolve={mapModal.canResolve}
                             canVerify={mapModal.canVerify}
                             canReject={mapModal.canReject}
-                            canAcknowledgeTransfer={mapModal.canAcknowledgeTransfer}
+                            canApproveTransfer={mapModal.canApproveTransfer}
+                            canDisapproveTransfer={mapModal.canDisapproveTransfer}
+                            canCancelTransfer={mapModal.canCancelTransfer}
                             actionLoading={actionLoading}
                             onRespond={handleRespondFromModal}
                             onResolve={handleResolveFromModal}
                             onVerify={handleVerifyFromModal}
                             onReject={handleRejectFromModal}
-                            onAcknowledgeTransfer={handleAcknowledgeTransferFromModal}
+                            onApproveTransfer={handleApproveTransferFromModal}
+                            onDisapproveTransfer={handleDisapproveTransferFromModal}
+                            onCancelTransfer={handleCancelTransferFromModal}
                         />
                     )}
 
@@ -2464,7 +2526,9 @@ const MapView = ({
                                         canResolve: canResolve && report.status === 'responding' && (!canResolveReport || canResolveReport(report)),
                                         canVerify: canVerify && report.status === 'pending' && (!canVerifyReport || canVerifyReport(report)),
                                         canReject: canVerify && report.status === 'pending' && (!canVerifyReport || canVerifyReport(report)),
-                                        canAcknowledgeTransfer: canAcknowledgeTransfer && (!canAcknowledgeTransferReport || canAcknowledgeTransferReport(report)),
+                                        canApproveTransfer: canDecideTransfer && Boolean(canApproveTransferReport?.(report)),
+                                        canDisapproveTransfer: canDecideTransfer && Boolean(canDisapproveTransferReport?.(report)),
+                                        canCancelTransfer: canDecideTransfer && Boolean(canCancelTransferReport?.(report)),
                                     })}
                                     className="flex w-full items-start justify-between gap-4 py-4 text-left transition-colors hover:bg-gray-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
                                 >

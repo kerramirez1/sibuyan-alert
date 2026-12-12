@@ -87,6 +87,7 @@ const clauseMatches = (doc, clause) => Object.entries(clause).every(([key, cond]
     if (cond && typeof cond === 'object' && !Array.isArray(cond)) {
         return Object.entries(cond).every(([op, val]) => {
             const actual = getPath(doc, key);
+            if (op === '$elemMatch') return Array.isArray(actual) && actual.some((item) => clauseMatches(item, val));
             if (op === '$in') return Array.isArray(val) && val.some((v) => valueMatches(actual, v));
             if (op === '$exists') return val ? actual !== undefined : actual === undefined;
             if (op === '$ne') return !valueMatches(actual, val);

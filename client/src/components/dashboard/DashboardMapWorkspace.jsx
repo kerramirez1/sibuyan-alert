@@ -553,7 +553,9 @@ const DashboardMapWorkspace = ({
     onRetryMapScope,
     canCurrentResponderResolve,
     handleMapRespond,
-    handleMapAcknowledgeTransfer,
+    handleMapApproveTransfer,
+    handleMapDisapproveTransfer,
+    handleMapCancelTransfer,
     handleMapResolve,
     handleMapVerify,
     handleMapReject,
@@ -1367,18 +1369,32 @@ const DashboardMapWorkspace = ({
         && isReportInResponderMunicipality(selectedActiveIncident)
         && isAdminReviewable(selectedActiveIncident),
     );
-    // Acknowledge is admin-only, municipality-scoped and one-shot — the decision
-    // already lives in `getIncidentCapabilities`, where the incident queue makes
-    // it. Asking that same helper here is what keeps the map's button and the
-    // queue's button from ever disagreeing (and it mirrors the server's check).
-    const canAcknowledgeTransferReport = useCallback(
-        (report) => getIncidentCapabilities(user, report).canAcknowledgeTransfer,
+    const canApproveTransferReport = useCallback(
+        (report) => getIncidentCapabilities(user, report).canApproveTransfer,
         [user],
     );
-    const selectedIncidentCanAcknowledgeTransfer = Boolean(
+    const canDisapproveTransferReport = useCallback(
+        (report) => getIncidentCapabilities(user, report).canDisapproveTransfer,
+        [user],
+    );
+    const canCancelTransferReport = useCallback(
+        (report) => getIncidentCapabilities(user, report).canCancelTransfer,
+        [user],
+    );
+    const selectedIncidentCanApproveTransfer = Boolean(
         selectedActiveIncident
-        && handleMapAcknowledgeTransfer
-        && canAcknowledgeTransferReport(selectedActiveIncident),
+        && handleMapApproveTransfer
+        && canApproveTransferReport(selectedActiveIncident),
+    );
+    const selectedIncidentCanDisapproveTransfer = Boolean(
+        selectedActiveIncident
+        && handleMapDisapproveTransfer
+        && canDisapproveTransferReport(selectedActiveIncident),
+    );
+    const selectedIncidentCanCancelTransfer = Boolean(
+        selectedActiveIncident
+        && handleMapCancelTransfer
+        && canCancelTransferReport(selectedActiveIncident),
     );
     const selectedIncidentCanReject = Boolean(
         selectedActiveIncident
@@ -1931,9 +1947,13 @@ const DashboardMapWorkspace = ({
                         // A pin's own panel offers the same verb, because which
                         // surface opened an incident must not decide what its
                         // reader is allowed to do about it.
-                        canAcknowledgeTransfer={isAdmin}
-                        canAcknowledgeTransferReport={canAcknowledgeTransferReport}
-                        onAcknowledgeTransferToReport={isAdmin ? handleMapAcknowledgeTransfer : null}
+                        canDecideTransfer={isAdmin}
+                        canApproveTransferReport={canApproveTransferReport}
+                        canDisapproveTransferReport={canDisapproveTransferReport}
+                        canCancelTransferReport={canCancelTransferReport}
+                        onApproveTransferToReport={isAdmin ? handleMapApproveTransfer : null}
+                        onDisapproveTransferToReport={isAdmin ? handleMapDisapproveTransfer : null}
+                        onCancelTransferToReport={isAdmin ? handleMapCancelTransfer : null}
                         viewerRole={user?.role || 'guest'}
                         viewer={user}
                         showDataState
@@ -2011,7 +2031,9 @@ const DashboardMapWorkspace = ({
                                         canResolve={selectedIncidentCanResolve}
                                         canVerify={selectedIncidentCanVerify}
                                         canReject={selectedIncidentCanReject}
-                                        canAcknowledgeTransfer={selectedIncidentCanAcknowledgeTransfer}
+                                        canApproveTransfer={selectedIncidentCanApproveTransfer}
+                                        canDisapproveTransfer={selectedIncidentCanDisapproveTransfer}
+                                        canCancelTransfer={selectedIncidentCanCancelTransfer}
                                         actionLoading={panelActionLoading}
                                         onRespond={selectedIncidentCanRespond
                                             ? (report) => runPanelIncidentAction(handleMapRespond, report, 'Now responding to incident')
@@ -2025,8 +2047,18 @@ const DashboardMapWorkspace = ({
                                         onReject={selectedIncidentCanReject
                                             ? (report) => runPanelIncidentAction(handleMapReject, report, 'Opening rejection review')
                                             : undefined}
-                                        onAcknowledgeTransfer={selectedIncidentCanAcknowledgeTransfer
-                                            ? (report) => runPanelIncidentAction(handleMapAcknowledgeTransfer, report, 'Transfer acknowledged')
+                                        onApproveTransfer={selectedIncidentCanApproveTransfer
+                                            ? (report) => runPanelIncidentAction(handleMapApproveTransfer, report, 'Transfer request approved')
+                                            : undefined}
+                                        onDisapproveTransfer={selectedIncidentCanDisapproveTransfer
+                                            ? (report, reason) => runPanelIncidentAction(
+                                                (target) => handleMapDisapproveTransfer(target, reason),
+                                                report,
+                                                'Transfer request disapproved',
+                                            )
+                                            : undefined}
+                                        onCancelTransfer={selectedIncidentCanCancelTransfer
+                                            ? (report) => runPanelIncidentAction(handleMapCancelTransfer, report, 'Transfer request cancelled')
                                             : undefined}
                                     />
                                 </>

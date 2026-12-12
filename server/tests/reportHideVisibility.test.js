@@ -57,7 +57,8 @@ jest.mock('../services/socketService.js', () => ({
     broadcastReportRejected: jest.fn(),
     broadcastReportResolved: jest.fn(),
     broadcastReportTransfer: jest.fn(),
-    broadcastTransferAcknowledged: jest.fn(),
+    broadcastTransferRequested: jest.fn(),
+    broadcastTransferDecided: jest.fn(),
     broadcastDispatchEscalation: jest.fn(),
 }));
 

@@ -335,15 +335,18 @@ export const SocketProvider = ({ children }) => {
             switch (notification.type) {
                 case 'reporter_verified':
                 case 'report_verified':
-                case 'report_transfer_acknowledged':
+                case 'report_transfer_approved':
                 case 'report_responding':
                 case 'report_resolved':
                     toast.success(notification.message, toastOptions);
                     break;
                 case 'reporter_rejected':
                 case 'report_rejected':
+                case 'report_transfer_disapproved':
                     toast.error(notification.message, toastOptions);
                     break;
+                case 'report_transfer_requested':
+                case 'report_transfer_cancelled':
                 case 'report_update':
                     toast(notification.message, { ...toastOptions, icon: 'i' });
                     break;

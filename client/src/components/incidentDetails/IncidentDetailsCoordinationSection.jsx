@@ -106,7 +106,18 @@ const IncidentDetailsCoordinationSection = ({
                                     <p className="mt-1.5 text-xs leading-5 text-gray-700 dark:text-gray-300">{transfer.reason}</p>
                                 )}
                                 <p className="mt-1 text-[11px] font-medium text-gray-500 dark:text-gray-400">
-                                    {transfer.acknowledgedAt ? `Acknowledged ${formatDate(transfer.acknowledgedAt)}` : 'Awaiting acknowledgment'}
+                                    {(() => {
+                                        const decision = transfer.decision || (transfer.acknowledgedAt ? 'approved' : 'approved');
+                                        if (transfer.decision === 'pending') return 'Awaiting approval';
+                                        if (decision === 'disapproved') {
+                                            return `Disapproved${transfer.decidedAt ? ` ${formatDate(transfer.decidedAt)}` : ''}${transfer.decisionReason ? ` — ${transfer.decisionReason}` : ''}`;
+                                        }
+                                        if (decision === 'cancelled') {
+                                            return `Cancelled${transfer.decidedAt ? ` ${formatDate(transfer.decidedAt)}` : ''}`;
+                                        }
+                                        const decidedAt = transfer.decidedAt || transfer.acknowledgedAt;
+                                        return decidedAt ? `Approved ${formatDate(decidedAt)}` : 'Transfer approved';
+                                    })()}
                                 </p>
                             </li>
                         ))}

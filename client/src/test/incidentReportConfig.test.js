@@ -37,38 +37,53 @@ describe('incidentReportConfig capabilities and jurisdiction', () => {
     // a names-only trail, and no `transferHistory` at all. Every surface fed by a
     // list — the queue rows and the map's incident pane — holds this one, so the
     // capabilities have to work from it, not only from the full detail shape.
-    const transferredSummary = {
+    const pendingSummary = {
         _id: 'report-3',
-        status: 'transferred',
-        municipalityName: 'Magdiwang',
+        status: 'verified',
+        municipalityName: 'Cajidiocan',
         physicalMunicipalityName: 'Cajidiocan',
         transferTrail: [
             {
                 fromMunicipalityName: 'Cajidiocan',
                 toMunicipalityName: 'Magdiwang',
+                decision: 'pending',
                 acknowledgedAt: null,
             },
         ],
     };
 
-    test('acknowledges from the summary shape the queue and map receive', () => {
+    test('grants Approve/Disapprove to target admin and Cancel to origin admin from pending summary', () => {
         const magdiwangAdmin = { role: 'municipal_admin', assignedMunicipality: 'Magdiwang' };
-        expect(getIncidentCapabilities(magdiwangAdmin, transferredSummary).canAcknowledgeTransfer).toBe(true);
+        const magdiwangCaps = getIncidentCapabilities(magdiwangAdmin, pendingSummary);
+        expect(magdiwangCaps.canApproveTransfer).toBe(true);
+        expect(magdiwangCaps.canDisapproveTransfer).toBe(true);
+        expect(magdiwangCaps.canCancelTransfer).toBe(false);
+        expect(magdiwangCaps.canTransfer).toBe(false);
 
-        // Answered: the same summary must stop offering the action, or the button
-        // becomes a way to get a 400 from the server.
-        const acknowledged = {
-            ...transferredSummary,
-            transferTrail: [{ ...transferredSummary.transferTrail[0], acknowledgedAt: '2026-08-16T13:00:00.000Z' }],
-        };
-        expect(getIncidentCapabilities(magdiwangAdmin, acknowledged).canAcknowledgeTransfer).toBe(false);
-
-        // The originating office reads the transfer but never acknowledges it —
-        // it dismisses its read-only copy instead.
         const cajidiocanAdmin = { role: 'municipal_admin', assignedMunicipality: 'Cajidiocan' };
-        const originCaps = getIncidentCapabilities(cajidiocanAdmin, transferredSummary);
-        expect(originCaps.canAcknowledgeTransfer).toBe(false);
-        expect(originCaps.canDismiss).toBe(true);
+        const originCaps = getIncidentCapabilities(cajidiocanAdmin, pendingSummary);
+        expect(originCaps.canApproveTransfer).toBe(false);
+        expect(originCaps.canDisapproveTransfer).toBe(false);
+        expect(originCaps.canCancelTransfer).toBe(true);
+        expect(originCaps.canTransfer).toBe(false);
+        expect(originCaps.canDismiss).toBe(false);
+
+        const decided = {
+            ...pendingSummary,
+            status: 'transferred',
+            municipalityName: 'Magdiwang',
+            transferTrail: [{
+                ...pendingSummary.transferTrail[0],
+                decision: 'approved',
+                acknowledgedAt: '2026-08-16T13:00:00.000Z',
+            }],
+        };
+        const afterApproveTarget = getIncidentCapabilities(magdiwangAdmin, decided);
+        expect(afterApproveTarget.canApproveTransfer).toBe(false);
+        expect(afterApproveTarget.canDisapproveTransfer).toBe(false);
+        expect(afterApproveTarget.canCancelTransfer).toBe(false);
+        expect(afterApproveTarget.canTransfer).toBe(true);
+        expect(getIncidentCapabilities(cajidiocanAdmin, decided).canDismiss).toBe(true);
     });
 
     test('restricts municipal admin actions to reports in their assigned municipality', () => {
@@ -90,7 +105,7 @@ describe('incidentReportConfig capabilities and jurisdiction', () => {
         expect(magdiwangPendingCaps.canDelete).toBe(false);
     });
 
-    test('disables mutation actions for originating admin on transferred reports', () => {
+    test('treats legacy transferred entry without decision as approved and grants dismiss to origin', () => {
         const cajidiocanAdmin = { role: 'municipal_admin', assignedMunicipality: 'Cajidiocan' };
         const magdiwangAdmin = { role: 'municipal_admin', assignedMunicipality: 'Magdiwang' };
 
@@ -103,15 +118,19 @@ describe('incidentReportConfig capabilities and jurisdiction', () => {
         expect(cajidiocanCaps.canVerify).toBe(false);
         expect(cajidiocanCaps.canTransfer).toBe(false);
         expect(cajidiocanCaps.canDelete).toBe(false);
-        expect(cajidiocanCaps.canAcknowledgeTransfer).toBe(false);
+        expect(cajidiocanCaps.canApproveTransfer).toBe(false);
+        expect(cajidiocanCaps.canDisapproveTransfer).toBe(false);
+        expect(cajidiocanCaps.canCancelTransfer).toBe(false);
         // Origin admin may dismiss the read-only copy from their own queue
         expect(cajidiocanCaps.canDismiss).toBe(true);
 
-        // Magdiwang admin has operational authority
+        // Magdiwang admin has operational authority and no pending decision buttons for legacy entries
         const magdiwangCaps = getIncidentCapabilities(magdiwangAdmin, transferredReport);
         expect(magdiwangCaps.canInspect).toBe(true);
         expect(magdiwangCaps.canTransfer).toBe(true);
-        expect(magdiwangCaps.canAcknowledgeTransfer).toBe(true);
+        expect(magdiwangCaps.canApproveTransfer).toBe(false);
+        expect(magdiwangCaps.canDisapproveTransfer).toBe(false);
+        expect(magdiwangCaps.canCancelTransfer).toBe(false);
         expect(magdiwangCaps.canDelete).toBe(true);
         expect(magdiwangCaps.canDismiss).toBe(false);
     });

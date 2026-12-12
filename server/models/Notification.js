@@ -20,9 +20,12 @@ const notificationSchema = new mongoose.Schema(
                 'reporter_rejected',    // Reporter verification rejected
                 'high_risk_alert',      // High-risk zone detected
                 'system',               // System notification
-                'report_transferred',   // Incident report transferred to another municipality
-                'report_transfer_acknowledged', // Target municipality acknowledged a transfer
-                'dispatch_escalated',   // No unit acknowledged a verified incident in time
+                'report_transferred',            // Incident report transferred to another municipality
+                'report_transfer_requested',     // Municipality requested transfer to another municipality
+                'report_transfer_approved',      // Target municipality approved a transfer request
+                'report_transfer_disapproved',   // Target municipality disapproved a transfer request
+                'report_transfer_cancelled',     // Origin municipality cancelled a pending transfer request
+                'dispatch_escalated',            // No unit acknowledged a verified incident in time
             ],
             required: true,
         },

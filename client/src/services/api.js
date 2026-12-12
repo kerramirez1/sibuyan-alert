@@ -211,7 +211,10 @@ export const adminAPI = {
             : config
     ),
     transferReport: (id, data) => api.put(`/admin/reports/${id}/transfer`, data),
-    acknowledgeTransfer: (id) => api.put(`/admin/reports/${id}/acknowledge-transfer`),
+    decideTransfer: (id, { decision, reason } = {}) => api.put(`/admin/reports/${id}/transfer-decision`, {
+        decision,
+        ...(reason !== undefined ? { reason } : {}),
+    }),
     deleteReport: (id) => api.delete(`/admin/reports/${id}`),
     dismissReport: (id) => api.post(`/admin/reports/${id}/dismiss`),
     deleteUser: (id) => api.delete(`/admin/users/${id}`),

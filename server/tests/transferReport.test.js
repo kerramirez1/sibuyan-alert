@@ -32,6 +32,8 @@ jest.mock('../services/socketService.js', () => ({
     broadcastReportVerified: jest.fn(),
     broadcastReportRejected: jest.fn(),
     broadcastReportTransfer: jest.fn(),
+    broadcastTransferRequested: jest.fn(),
+    broadcastTransferDecided: jest.fn(),
     broadcastMultiUnitResponse: jest.fn(),
 }));
 
@@ -39,7 +41,11 @@ const { transferReport, respondToReport } = await import('../controllers/adminCo
 const { default: Report } = await import('../models/Report.js');
 const { default: Municipality } = await import('../models/Municipality.js');
 const { default: User } = await import('../models/User.js');
-const { broadcastReportTransfer } = await import('../services/socketService.js');
+const { default: Notification } = await import('../models/Notification.js');
+const {
+    broadcastReportTransfer,
+    broadcastTransferRequested,
+} = await import('../services/socketService.js');
 
 const createRes = () => {
     const res = {};
@@ -51,9 +57,11 @@ const createRes = () => {
 describe('transferReport controller', () => {
     let req;
     let res;
+    let io;
 
     beforeEach(() => {
         jest.clearAllMocks();
+        io = { emit: jest.fn(), to: jest.fn(() => ({ emit: jest.fn() })) };
         req = {
             params: { id: 'report123' },
             body: {
@@ -61,7 +69,7 @@ describe('transferReport controller', () => {
                 reason: 'Geographically closer to Magdiwang station',
             },
             app: {
-                get: jest.fn().mockReturnValue({ emit: jest.fn() }),
+                get: jest.fn().mockReturnValue(io),
             },
             user: {
                 _id: 'adminUser123',
@@ -155,6 +163,7 @@ describe('transferReport controller', () => {
         const mockReport = {
             status: 'verified',
             municipalityName: 'Cajidiocan',
+            transferHistory: [],
         };
         Report.findById.mockReturnValue({
             populate: jest.fn().mockReturnThis(),
@@ -178,6 +187,7 @@ describe('transferReport controller', () => {
             status: 'verified',
             municipality: 'muni123',
             municipalityName: 'Cajidiocan',
+            transferHistory: [],
         };
         Report.findById.mockReturnValue({
             populate: jest.fn().mockReturnThis(),
@@ -201,12 +211,14 @@ describe('transferReport controller', () => {
         );
     });
 
-    test('successfully transfers report status, logs history, and broadcasts real-time updates', async () => {
+    test('creates a pending transfer request without moving ownership, notifies only target municipal admins, and broadcasts transferRequested', async () => {
         const mockReport = {
             _id: 'report123',
             status: 'verified',
             municipality: 'muniCajidiocan',
             municipalityName: 'Cajidiocan',
+            originalMunicipality: undefined,
+            originalMunicipalityName: undefined,
             address: 'Coastal Road',
             transferHistory: [],
             responders: [],
@@ -223,17 +235,20 @@ describe('transferReport controller', () => {
         };
         Municipality.findById.mockResolvedValue(mockTargetMuni);
         User.find.mockReturnValue({
-            select: jest.fn().mockResolvedValue([{ _id: 'responderUser1' }]),
+            select: jest.fn().mockResolvedValue([{ _id: 'targetAdmin1' }]),
         });
 
-        // Emulates the atomic transfer: the status/no-active-response filter
-        // and the $set/$push update are applied to the in-memory mock
-        // report, like MongoDB would apply them to the stored document.
+        // Emulates the atomic request claim: status/no-pending/no-active-response
+        // filter and $push update applied to the in-memory mock report while
+        // keeping ownership and status unchanged.
         Report.findOneAndUpdate.mockImplementation((filter, update) => {
             const statusOk = Array.isArray(filter?.status?.$in)
                 ? filter.status.$in.includes(mockReport.status)
                 : true;
             const idOk = filter?._id === undefined || String(filter._id) === String(mockReport._id);
+            const noPendingOk = filter?.['transferHistory.decision']?.$ne === 'pending'
+                ? !(mockReport.transferHistory || []).some((entry) => entry?.decision === 'pending')
+                : true;
             const clauseOk = (clause) => (clause?.$or || []).some((cond) => {
                 const [field, op] = Object.entries(cond)[0];
                 if (op?.$exists === false) return mockReport[field] === undefined;
@@ -243,13 +258,15 @@ describe('transferReport controller', () => {
                 if (op === null) return mockReport[field] == null;
                 return false;
             });
-            const matched = statusOk && idOk && (filter?.$and || []).every(clauseOk);
+            const matched = statusOk && idOk && noPendingOk && (filter?.$and || []).every(clauseOk);
             if (matched) {
                 const pushed = update?.$push?.transferHistory;
                 if (pushed) {
                     mockReport.transferHistory = [...(mockReport.transferHistory || []), { ...pushed }];
                 }
-                Object.assign(mockReport, update?.$set || {});
+                if (update?.$set) {
+                    Object.assign(mockReport, update.$set);
+                }
             }
             return {
                 populate: jest.fn().mockResolvedValue(matched ? mockReport : null),
@@ -258,35 +275,151 @@ describe('transferReport controller', () => {
 
         await transferReport(req, res);
 
-        expect(mockReport.status).toBe('transferred');
-        expect(mockReport.municipality).toBe('muniMagdiwang');
-        expect(mockReport.municipalityName).toBe('Magdiwang');
-        expect(mockReport.transferHistory.length).toBe(1);
+        expect(mockReport.status).toBe('verified');
+        expect(mockReport.municipality).toBe('muniCajidiocan');
+        expect(mockReport.municipalityName).toBe('Cajidiocan');
+        expect(mockReport.originalMunicipality).toBeUndefined();
+        expect(mockReport.originalMunicipalityName).toBeUndefined();
+        expect(mockReport.transferHistory).toHaveLength(1);
         expect(mockReport.transferHistory[0]).toEqual(
             expect.objectContaining({
+                fromMunicipality: 'muniCajidiocan',
                 fromMunicipalityName: 'Cajidiocan',
+                toMunicipality: 'muniMagdiwang',
                 toMunicipalityName: 'Magdiwang',
                 reason: 'Geographically closer to Magdiwang station',
+                transferredBy: 'adminUser123',
+                decision: 'pending',
+                decidedBy: null,
+                decidedAt: null,
+                decisionReason: '',
+                acknowledgedBy: null,
+                acknowledgedAt: null,
             })
         );
         expect(Report.findOneAndUpdate).toHaveBeenCalledWith(
             expect.objectContaining({
                 _id: 'report123',
                 status: { $in: ['verified', 'transferred'] },
+                'transferHistory.decision': { $ne: 'pending' },
             }),
-            expect.objectContaining({
-                $set: expect.objectContaining({ status: 'transferred' }),
-                $push: expect.objectContaining({ transferHistory: expect.anything() }),
-            }),
+            {
+                $push: {
+                    transferHistory: expect.objectContaining({
+                        decision: 'pending',
+                        decidedBy: null,
+                        decidedAt: null,
+                        decisionReason: '',
+                    }),
+                },
+            },
             { new: true }
         );
-        expect(broadcastReportTransfer).toHaveBeenCalled();
-        expect(res.json).toHaveBeenCalledWith(
+        expect(User.find).toHaveBeenCalledTimes(1);
+        expect(User.find).toHaveBeenCalledWith({
+            role: 'municipal_admin',
+            assignedMunicipality: 'Magdiwang',
+        });
+        expect(Notification.createAndSend).toHaveBeenCalledTimes(1);
+        expect(Notification.createAndSend).toHaveBeenCalledWith(
             expect.objectContaining({
-                success: true,
-                message: expect.stringContaining('successfully transferred to Magdiwang'),
-            })
+                recipient: 'targetAdmin1',
+                type: 'report_transfer_requested',
+                data: expect.objectContaining({
+                    reportId: 'report123',
+                    fromMunicipality: 'Cajidiocan',
+                    toMunicipality: 'Magdiwang',
+                    decision: 'pending',
+                }),
+            }),
+            io
         );
+        expect(broadcastTransferRequested).toHaveBeenCalledWith(
+            io,
+            mockReport,
+            mockReport.transferHistory[0]
+        );
+        expect(broadcastReportTransfer).not.toHaveBeenCalled();
+        expect(res.status).not.toHaveBeenCalledWith(400);
+        expect(res.status).not.toHaveBeenCalledWith(403);
+        expect(res.status).not.toHaveBeenCalledWith(409);
+        expect(res.json).toHaveBeenCalledWith({
+            success: true,
+            message: 'Transfer request sent to Magdiwang. Awaiting approval.',
+            data: mockReport,
+        });
+    });
+
+    test('returns 409 when a transfer request is already pending', async () => {
+        const mockReport = {
+            _id: 'report123',
+            status: 'verified',
+            municipality: 'muniCajidiocan',
+            municipalityName: 'Cajidiocan',
+            transferHistory: [{
+                _id: 'transfer-1',
+                fromMunicipalityName: 'Cajidiocan',
+                toMunicipalityName: 'Magdiwang',
+                decision: 'pending',
+                decidedAt: null,
+                acknowledgedAt: null,
+            }],
+            responders: [],
+            respondedBy: null,
+        };
+        Report.findById.mockReturnValue({
+            populate: jest.fn().mockReturnThis(),
+        });
+        Report.findById().populate.mockResolvedValue(mockReport);
+
+        await transferReport(req, res);
+
+        expect(res.status).toHaveBeenCalledWith(409);
+        expect(res.json).toHaveBeenCalledWith({
+            success: false,
+            message: 'A transfer request for this incident is already awaiting a decision.',
+        });
+        expect(Report.findOneAndUpdate).not.toHaveBeenCalled();
+        expect(broadcastTransferRequested).not.toHaveBeenCalled();
+        expect(broadcastReportTransfer).not.toHaveBeenCalled();
+        expect(Notification.createAndSend).not.toHaveBeenCalled();
+    });
+
+    test('returns 409 when a concurrent pending transfer request wins the atomic write', async () => {
+        const mockReport = {
+            _id: 'report123',
+            status: 'verified',
+            municipality: 'muniCajidiocan',
+            municipalityName: 'Cajidiocan',
+            transferHistory: [],
+            responders: [],
+            respondedBy: null,
+        };
+        Report.findById.mockImplementation(() => ({
+            populate: jest.fn().mockResolvedValue(mockReport),
+            select: jest.fn().mockReturnThis(),
+            lean: jest.fn().mockResolvedValue({
+                status: 'verified',
+                transferHistory: [{ decision: 'pending' }],
+            }),
+        }));
+        Municipality.findById.mockResolvedValue({
+            _id: 'muniMagdiwang',
+            name: 'Magdiwang',
+        });
+        Report.findOneAndUpdate.mockReturnValue({
+            populate: jest.fn().mockResolvedValue(null),
+        });
+
+        await transferReport(req, res);
+
+        expect(res.status).toHaveBeenCalledWith(409);
+        expect(res.json).toHaveBeenCalledWith({
+            success: false,
+            message: 'A transfer request for this incident is already awaiting a decision.',
+        });
+        expect(broadcastTransferRequested).not.toHaveBeenCalled();
+        expect(broadcastReportTransfer).not.toHaveBeenCalled();
     });
 
     test('returns 409 when a dispatch lands between the read and the atomic write', async () => {
@@ -304,7 +437,7 @@ describe('transferReport controller', () => {
         Report.findById.mockImplementation(() => ({
             populate: jest.fn().mockResolvedValue(mockReport),
             select: jest.fn().mockReturnThis(),
-            lean: jest.fn().mockResolvedValue({ status: 'responding' }),
+            lean: jest.fn().mockResolvedValue({ status: 'responding', transferHistory: [] }),
         }));
 
         const mockTargetMuni = {
@@ -327,6 +460,7 @@ describe('transferReport controller', () => {
                 message: 'Cannot transfer a report with status "responding".',
             })
         );
+        expect(broadcastTransferRequested).not.toHaveBeenCalled();
         expect(broadcastReportTransfer).not.toHaveBeenCalled();
     });
 

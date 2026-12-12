@@ -6,6 +6,7 @@ import { getIncidentCapabilities, isUnverifiedReport } from '../components/admin
 const closedReview = { open: false, report: null, status: '', rejectionReason: '' };
 const closedResolve = { open: false, report: null, resolutionNotes: '', resolutionPhotos: [], isFalseInformation: false };
 const closedTransfer = { open: false, report: null, targetMunicipalityId: '', reason: '' };
+const closedDisapproveTransfer = { open: false, report: null, reason: '' };
 
 const getApiError = (error, fallback) => error?.response?.data?.message || fallback;
 
@@ -21,6 +22,7 @@ const useIncidentActions = ({
     const [reviewDialog, setReviewDialog] = useState(closedReview);
     const [resolveDialog, setResolveDialog] = useState(closedResolve);
     const [transferDialog, setTransferDialog] = useState(closedTransfer);
+    const [disapproveDialog, setDisapproveDialog] = useState(closedDisapproveTransfer);
     const [unitDialog, setUnitDialog] = useState({ open: false, report: null });
     const [unverifiedConfirmDialog, setUnverifiedConfirmDialog] = useState({ open: false, report: null });
     const [municipalities, setMunicipalities] = useState([]);
@@ -28,7 +30,8 @@ const useIncidentActions = ({
     const [respondLoadingId, setRespondLoadingId] = useState(null);
     const [resolveLoading, setResolveLoading] = useState(false);
     const [transferLoading, setTransferLoading] = useState(false);
-    const [acknowledgeLoadingId, setAcknowledgeLoadingId] = useState(null);
+    const [disapproveLoading, setDisapproveLoading] = useState(false);
+    const [transferDecisionLoadingId, setTransferDecisionLoadingId] = useState(null);
     const [deleteLoadingId, setDeleteLoadingId] = useState(null);
 
     const openReview = useCallback((report, status) => {
@@ -39,6 +42,7 @@ const useIncidentActions = ({
             return;
         }
         setTransferDialog(closedTransfer);
+        setDisapproveDialog(closedDisapproveTransfer);
         setReviewDialog({ open: true, report, status, rejectionReason: '' });
     }, [user]);
 
@@ -214,11 +218,12 @@ const useIncidentActions = ({
 
     const openTransfer = useCallback(async (report) => {
         if (!getIncidentCapabilities(user, report).canTransfer) {
-            toast.error('Only administrators can transfer this incident.');
+            toast.error('Only administrators can request a transfer for this incident.');
             return;
         }
 
         setReviewDialog(closedReview);
+        setDisapproveDialog(closedDisapproveTransfer);
         setTransferDialog({ ...closedTransfer, open: true, report });
         if (municipalities.length > 0) return;
 
@@ -236,7 +241,7 @@ const useIncidentActions = ({
         if (!report || !report?._id || !targetMunicipalityId || reason.trim().length < 10) return;
 
         if (!getIncidentCapabilities(user, report).canTransfer) {
-            toast.error('Cannot transfer an incident with an ongoing response.');
+            toast.error('Cannot request a transfer for this incident at its current status.');
             return;
         }
 
@@ -248,44 +253,127 @@ const useIncidentActions = ({
             });
             const serverReport = response.data?.data;
             const municipalityName = (Array.isArray(municipalities) ? municipalities : []).find((item) => String(item?._id) === String(targetMunicipalityId))?.name;
-            const updatedReport = {
-                ...report,
-                ...(serverReport && typeof serverReport === 'object' && !Array.isArray(serverReport) ? serverReport : {}),
-                municipality: targetMunicipalityId,
-                municipalityName: municipalityName || report?.municipalityName,
-                status: 'transferred',
+            const hasServerReport = Boolean(serverReport && typeof serverReport === 'object' && !Array.isArray(serverReport));
+            const optimisticTransfer = {
+                fromMunicipalityName: report?.municipalityName,
+                toMunicipalityName: municipalityName || '',
+                reason: reason.trim(),
+                decision: 'pending',
+                transferredAt: new Date().toISOString(),
             };
+            const updatedReport = hasServerReport
+                ? { ...report, ...serverReport }
+                : {
+                    ...report,
+                    transferHistory: [
+                        ...(Array.isArray(report?.transferHistory) ? report.transferHistory : []),
+                        optimisticTransfer,
+                    ],
+                    transferTrail: [
+                        ...(Array.isArray(report?.transferTrail) ? report.transferTrail : []),
+                        {
+                            fromMunicipalityName: report?.municipalityName,
+                            toMunicipalityName: municipalityName || '',
+                            decision: 'pending',
+                            transferredAt: optimisticTransfer.transferredAt,
+                        },
+                    ],
+                };
             patchReport(report?._id, updatedReport);
-            toast.success(response.data?.message || 'Report transferred successfully');
+            toast.success(response.data?.message || 'Transfer request sent');
             setTransferDialog(closedTransfer);
             await refreshReports({ silent: true });
         } catch (error) {
-            toast.error(getApiError(error, 'Failed to transfer report'));
+            toast.error(getApiError(error, 'Failed to send transfer request'));
         } finally {
             setTransferLoading(false);
         }
-    }, [municipalities, patchReport, refreshReports, transferDialog]);
+    }, [municipalities, patchReport, refreshReports, transferDialog, user]);
 
-    const acknowledgeTransfer = useCallback(async (report) => {
-        if (!getIncidentCapabilities(user, report).canAcknowledgeTransfer) {
-            toast.error('Only the current target municipal administrator can acknowledge this transfer.');
-            return;
-        }
+    const submitTransferDecision = useCallback(async (report, { decision, reason, errorFallback, successFallback, onSuccess }) => {
         if (!report?._id) return;
 
-        setAcknowledgeLoadingId(report?._id);
+        setTransferDecisionLoadingId(report._id);
         try {
-            const response = await adminAPI.acknowledgeTransfer(report?._id);
-            const serverData = response.data?.data && typeof response.data.data === 'object' && !Array.isArray(response.data.data) ? response.data.data : {};
-            patchReport(report?._id, serverData);
-            toast.success(response.data?.message || 'Transfer acknowledged');
+            const response = await adminAPI.decideTransfer(report._id, {
+                decision,
+                ...(reason !== undefined ? { reason } : {}),
+            });
+            const serverData = response.data?.data && typeof response.data.data === 'object' && !Array.isArray(response.data.data)
+                ? response.data.data
+                : {};
+            patchReport(report._id, serverData);
+            toast.success(response.data?.message || successFallback);
+            if (onSuccess) onSuccess();
             await refreshReports({ silent: true });
         } catch (error) {
-            toast.error(getApiError(error, 'Failed to acknowledge transfer'));
+            toast.error(getApiError(error, errorFallback));
+            if (error?.response?.status === 409) await refreshReports({ silent: true });
         } finally {
-            setAcknowledgeLoadingId(null);
+            setTransferDecisionLoadingId(null);
         }
-    }, [patchReport, refreshReports, user]);
+    }, [patchReport, refreshReports]);
+
+    const approveTransfer = useCallback(async (report) => {
+        if (!getIncidentCapabilities(user, report).canApproveTransfer) {
+            toast.error('Only the target municipal administrator can approve this transfer request.');
+            return;
+        }
+        await submitTransferDecision(report, {
+            decision: 'approved',
+            successFallback: 'Transfer request approved',
+            errorFallback: 'Failed to approve transfer request',
+        });
+    }, [submitTransferDecision, user]);
+
+    const disapproveTransfer = useCallback((report) => {
+        if (!getIncidentCapabilities(user, report).canDisapproveTransfer) {
+            toast.error('Only the target municipal administrator can disapprove this transfer request.');
+            return;
+        }
+        setReviewDialog(closedReview);
+        setTransferDialog(closedTransfer);
+        setDisapproveDialog({ open: true, report, reason: '' });
+    }, [user]);
+
+    const confirmDisapproveTransfer = useCallback(async () => {
+        const { report, reason } = disapproveDialog;
+        const trimmedReason = typeof reason === 'string' ? reason.trim() : '';
+        if (!report?._id) return;
+        if (!getIncidentCapabilities(user, report).canDisapproveTransfer) {
+            toast.error('Only the target municipal administrator can disapprove this transfer request.');
+            return;
+        }
+        if (trimmedReason.length < 10 || trimmedReason.length > 1000) {
+            toast.error('Disapproval reason must be between 10 and 1000 characters.');
+            return;
+        }
+
+        setDisapproveLoading(true);
+        try {
+            await submitTransferDecision(report, {
+                decision: 'disapproved',
+                reason: trimmedReason,
+                successFallback: 'Transfer request disapproved',
+                errorFallback: 'Failed to disapprove transfer request',
+                onSuccess: () => setDisapproveDialog(closedDisapproveTransfer),
+            });
+        } finally {
+            setDisapproveLoading(false);
+        }
+    }, [disapproveDialog, submitTransferDecision, user]);
+
+    const cancelTransfer = useCallback(async (report) => {
+        if (!getIncidentCapabilities(user, report).canCancelTransfer) {
+            toast.error('Only the handling administrator can cancel this transfer request.');
+            return;
+        }
+        await submitTransferDecision(report, {
+            decision: 'cancelled',
+            successFallback: 'Transfer request cancelled',
+            errorFallback: 'Failed to cancel transfer request',
+        });
+    }, [submitTransferDecision, user]);
 
     const deleteReport = useCallback(async (report) => {
         if (!getIncidentCapabilities(user, report).canDelete) {
@@ -354,14 +442,21 @@ const useIncidentActions = ({
         closeTransfer: () => setTransferDialog(closedTransfer),
         confirmTransfer,
         transferLoading,
+        disapproveDialog,
+        setDisapproveDialog,
+        closeDisapprove: () => setDisapproveDialog(closedDisapproveTransfer),
+        confirmDisapproveTransfer,
+        disapproveLoading,
         municipalities,
-        acknowledgeLoadingId,
+        transferDecisionLoadingId,
         deleteLoadingId,
         openReview,
         openRespond,
         openResolve,
         openTransfer,
-        acknowledgeTransfer,
+        approveTransfer,
+        disapproveTransfer,
+        cancelTransfer,
         deleteReport,
         dismissReport,
     };
