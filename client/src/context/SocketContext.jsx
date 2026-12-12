@@ -241,7 +241,10 @@ export const SocketProvider = ({ children }) => {
             const what = getReportIncidentTypeLabel(alertData, '')
                 || INCIDENT_CATEGORIES[alertData.incidentCategory]?.label
                 || 'Incident';
-            toast(`VERIFIED: ${what} at ${alertData.address || alertData.municipalityName}`, {
+            const fatalitySuffix = alertData.possibleFatalitiesObserved
+                ? ' — Possible fatalities reported; confirm on scene.'
+                : '';
+            toast(`VERIFIED: ${what} at ${alertData.address || alertData.municipalityName}${fatalitySuffix}`, {
                 dedupeKey: `report-verified:${alertData.id || alertData._id || 'unknown'}`,
                 style: {
                     background: 'var(--danger)',
@@ -258,7 +261,10 @@ export const SocketProvider = ({ children }) => {
             // Soft hint only for responder accounts; no unread badge increment for unverified reports.
             if (user?.role !== 'responder') return;
 
-            toast(`Incoming unverified report: ${alertData.incidentType || alertData.category} at ${alertData.address || alertData.municipalityName}`, {
+            const fatalitySuffix = alertData.possibleFatalitiesObserved
+                ? ' — Possible fatalities reported; confirm on scene.'
+                : '';
+            toast(`Incoming unverified report: ${alertData.incidentType || alertData.category} at ${alertData.address || alertData.municipalityName}${fatalitySuffix}`, {
                 dedupeKey: `new-report:${alertData.id || alertData._id || 'unknown'}`,
                 icon: 'i',
                 style: {

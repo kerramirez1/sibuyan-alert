@@ -249,6 +249,7 @@ const useIncidentReports = ({ subscribe, role, responderView = 'all', initialSta
                 status: 'resolved',
                 resolvedBy: data?.resolvedBy,
                 resolvedAt: data?.resolvedAt,
+                ...(data?.casualties ? { casualties: data.casualties } : {}),
             });
             refreshRef.current({ silent: true });
         });
@@ -260,6 +261,7 @@ const useIncidentReports = ({ subscribe, role, responderView = 'all', initialSta
                 resolvedAt: data?.resolvedAt,
                 resolutionNotes: data?.resolutionNotes,
                 isFalseInformation: data?.isFalseInformation === true,
+                ...(data?.casualties ? { casualties: data.casualties } : {}),
             });
         });
 

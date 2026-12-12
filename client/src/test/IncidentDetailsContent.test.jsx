@@ -41,7 +41,10 @@ describe('IncidentDetailsContent', () => {
 
         expect(screen.getByText('Two motorcycles collided at the intersection.')).toBeInTheDocument();
         expect(screen.getByText('Crossing Poblacion, Cajidiocan')).toBeInTheDocument();
-        expect(screen.getByText(/2 injured · 0 fatalities · 0 missing/i)).toBeInTheDocument();
+        // Pre-resolution public summary shows reported injured only — never fatalities or missing
+        expect(screen.getByText(/^2 injured$/i)).toBeInTheDocument();
+        expect(screen.queryByText(/fatalities/i)).not.toBeInTheDocument();
+        expect(screen.queryByText(/missing/i)).not.toBeInTheDocument();
 
         // Coordinates, evidence, reporter name, contact should NOT be shown to guests
         expect(screen.queryByText('12.404400, 122.689700')).not.toBeInTheDocument();
@@ -182,10 +185,17 @@ describe('IncidentDetailsContent', () => {
         expect(screen.getByText(/pending formal verification by a municipal administrator/i)).toBeInTheDocument();
     });
 
-    test('renders internal casualty summary inside Overview and no separate reporter section for operational viewers', () => {
+    test('renders official casualty summary inside Overview for resolved reports with responder casualties', () => {
         const multiCasualtyReport = {
             ...sampleReport,
-            casualties: { injured: 3, fatalities: 1, missing: 2 },
+            status: 'resolved',
+            casualties: {
+                injured: 3,
+                fatalities: 1,
+                missing: 2,
+                recordedBy: { id: 'resp-1', name: 'Responder' },
+                recordedAt: '2026-08-16T13:00:00.000Z',
+            },
         };
 
         render(
@@ -196,14 +206,14 @@ describe('IncidentDetailsContent', () => {
             />
         );
 
-        // Overview heading exists and contains Casualty Summary
+        // Overview heading exists and contains Official Casualty Summary
         const overviewSection = screen.getByRole('region', { name: /Overview/i });
         expect(overviewSection).toBeInTheDocument();
         expect(overviewSection).toHaveTextContent('Casualty summary');
-        expect(overviewSection).toHaveTextContent(/Reported people affected:/i);
+        expect(overviewSection).toHaveTextContent(/Official people affected:/i);
         expect(overviewSection).toHaveTextContent('6'); // 3 + 1 + 2
 
-        // Casualty metrics render inside Overview
+        // Official casualty metrics render inside Overview
         expect(screen.getByText('Injured')).toBeInTheDocument();
         expect(screen.getByText('3')).toBeInTheDocument();
         expect(screen.getByText('Fatalities')).toBeInTheDocument();

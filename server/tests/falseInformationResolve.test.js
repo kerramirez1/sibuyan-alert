@@ -119,12 +119,42 @@ const evalGroupId = (doc, spec) => {
     }
     return spec;
 };
+const evalExpr = (doc, expr) => {
+    if (typeof expr === 'string' && expr.startsWith('$')) return getPath(doc, expr.slice(1));
+    if (expr && typeof expr === 'object' && !Array.isArray(expr)) {
+        if (expr.$ifNull) {
+            for (const option of expr.$ifNull) {
+                const value = evalExpr(doc, option);
+                if (value !== null && value !== undefined) return value;
+            }
+            return null;
+        }
+        if (expr.$eq) {
+            const [left, right] = expr.$eq;
+            return evalExpr(doc, left) === evalExpr(doc, right);
+        }
+        if (expr.$ne) {
+            const [left, right] = expr.$ne;
+            return evalExpr(doc, left) !== evalExpr(doc, right);
+        }
+        if (expr.$and) {
+            return expr.$and.every((clause) => Boolean(evalExpr(doc, clause)));
+        }
+        if (expr.$cond) {
+            const [cond, whenTrue, whenFalse] = expr.$cond;
+            return evalExpr(doc, cond) ? evalExpr(doc, whenTrue) : evalExpr(doc, whenFalse);
+        }
+    }
+    return expr;
+};
+
 const evalSum = (docs, spec) => {
     if (spec === 1) return docs.length;
-    if (spec?.$ifNull) {
-        const [pathArg, fallback] = spec.$ifNull;
-        const field = typeof pathArg === 'string' && pathArg.startsWith('$') ? pathArg.slice(1) : pathArg;
-        return docs.reduce((sum, doc) => sum + (Number(getPath(doc, field) ?? fallback) || 0), 0);
+    if (typeof spec === 'string' && spec.startsWith('$')) {
+        return docs.reduce((sum, doc) => sum + (Number(getPath(doc, spec.slice(1))) || 0), 0);
+    }
+    if (spec && typeof spec === 'object') {
+        return docs.reduce((sum, doc) => sum + (Number(evalExpr(doc, spec)) || 0), 0);
     }
     return 0;
 };
@@ -218,6 +248,8 @@ describe('resolveReport false-information flag', () => {
         const req = makeResolveReq(doc, {
             resolutionNotes: 'Went to the site — no incident occurred.',
             isFalseInformation: 'true',
+            'casualties[injured]': '0',
+            'casualties[fatalities]': '0',
         });
         const res = createRes();
 
@@ -234,7 +266,11 @@ describe('resolveReport false-information flag', () => {
 
     test('(a2) boolean true (JSON body) also counts as checked', async () => {
         const doc = makeReportDoc();
-        const req = makeResolveReq(doc, { resolutionNotes: 'Fabricated report.', isFalseInformation: true });
+        const req = makeResolveReq(doc, {
+            resolutionNotes: 'Fabricated report.',
+            isFalseInformation: true,
+            casualties: { injured: 0, fatalities: 0 },
+        });
         const res = createRes();
 
         await resolveReport(req, res);
@@ -246,7 +282,12 @@ describe('resolveReport false-information flag', () => {
     test('(a3) strict parsing: "1" and "false" do NOT count as checked', async () => {
         for (const value of ['1', 'false']) {
             const doc = makeReportDoc();
-            const req = makeResolveReq(doc, { resolutionNotes: 'Done.', isFalseInformation: value });
+            const req = makeResolveReq(doc, {
+                resolutionNotes: 'Done.',
+                isFalseInformation: value,
+                'casualties[injured]': '0',
+                'casualties[fatalities]': '0',
+            });
             const res = createRes();
 
             await resolveReport(req, res);
@@ -283,6 +324,8 @@ describe('resolveReport false-information flag', () => {
         const req = makeResolveReq(doc, {
             resolutionNotes: 'No such incident at the address.',
             isFalseInformation: 'true',
+            'casualties[injured]': '0',
+            'casualties[fatalities]': '0',
         });
         const res = createRes();
 
@@ -304,7 +347,10 @@ describe('resolveReport false-information flag', () => {
 
     test('(e2) unflagged resolve keeps the exact current notification wording and no data flag', async () => {
         const doc = makeReportDoc();
-        const req = makeResolveReq(doc, { resolutionNotes: 'Fixed the issue' });
+        const req = makeResolveReq(doc, {
+            resolutionNotes: 'Fixed the issue',
+            casualties: { injured: 0, fatalities: 0 },
+        });
         const res = createRes();
 
         await resolveReport(req, res);
@@ -328,13 +374,27 @@ describe('analytics exclusion for false-information reports', () => {
     const reports = [
         {
             _id: 'normal', status: 'resolved', municipalityName: 'Cajidiocan', barangay: 'Poblacion',
-            reporter: 'rep-1', casualties: { injured: 1, fatalities: 0, missing: 0 },
+            reporter: 'rep-1',
+            casualties: {
+                injured: 1,
+                fatalities: 0,
+                missing: 0,
+                recordedBy: 'res-1',
+                recordedAt: new Date('2026-09-08T02:00:00+08:00'),
+            },
             isFalseInformation: false,
             createdAt: new Date('2026-09-08T01:00:00+08:00'), verifiedAt: new Date('2026-09-08T01:30:00+08:00'),
         },
         {
             _id: 'flagged', status: 'resolved', municipalityName: 'Cajidiocan', barangay: 'Poblacion',
-            reporter: 'rep-1', casualties: { injured: 5, fatalities: 2, missing: 1 },
+            reporter: 'rep-1',
+            casualties: {
+                injured: 5,
+                fatalities: 2,
+                missing: 1,
+                recordedBy: 'res-1',
+                recordedAt: new Date('2026-09-08T03:00:00+08:00'),
+            },
             isFalseInformation: true,
             createdAt: new Date('2026-09-08T02:00:00+08:00'), verifiedAt: new Date('2026-09-08T02:30:00+08:00'),
         },

@@ -1,4 +1,4 @@
-import { toSerializableCount } from './casualtyCounts.js';
+import { hasOfficialCasualties, toSerializableCount } from './casualtyCounts.js';
 import { getReportIncidentTypeLabel } from './incidentTypeLabel.js';
 import { getRespondingAgencies } from './reportAgencies.js';
 
@@ -159,6 +159,7 @@ export const toPublicReport = (report, { viewerId, isOperational = false } = {})
     const isOwner = Boolean(currentViewerId && reporterId && currentViewerId === reporterId);
     const municipality = getPublicMunicipality(getDocumentValue(report, 'municipality'));
     const casualties = getDocumentValue(report, 'casualties') || {};
+    const officialCasualtiesRecorded = hasOfficialCasualties(report);
     const evidence = buildReportEvidenceObject(report, { isOwner, isOperational });
 
     const publicReport = {
@@ -189,11 +190,21 @@ export const toPublicReport = (report, { viewerId, isOperational = false } = {})
         incidentTime: getDocumentValue(report, 'incidentTime'),
         status: getDocumentValue(report, 'status'),
         severity: getDocumentValue(report, 'severity'),
-        casualties: {
-            injured: toSerializableCount(casualties.injured),
-            fatalities: toSerializableCount(casualties.fatalities),
-            missing: toSerializableCount(casualties.missing),
-        },
+        casualties: officialCasualtiesRecorded
+            ? {
+                injured: toSerializableCount(casualties.injured),
+                fatalities: toSerializableCount(casualties.fatalities),
+                missing: toSerializableCount(casualties.missing),
+                recordedAt: casualties.recordedAt,
+            }
+            : {
+                injured: toSerializableCount(casualties.injured),
+                // Pre-resolution and legacy unverified counts never expose
+                // fatality or missing figures on public surfaces.
+                fatalities: null,
+                missing: null,
+                recordedAt: null,
+            },
         respondingAgencies: getRespondingAgencies(report),
         verifiedAt: getDocumentValue(report, 'verifiedAt'),
         respondedAt: getDocumentValue(report, 'respondedAt'),

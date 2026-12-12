@@ -113,6 +113,7 @@ describe('responder analytics municipality authorization', () => {
                         { 'casualties.injured': { $gt: 0 } },
                         { 'casualties.fatalities': { $gt: 0 } },
                         { 'casualties.missing': { $gt: 0 } },
+                        { possibleFatalitiesObserved: true },
                         { createdAt: { $lte: new Date('2026-08-04T00:27:00.000Z') } },
                     ],
                 },

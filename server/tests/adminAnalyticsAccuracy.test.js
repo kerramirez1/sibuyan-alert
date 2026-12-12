@@ -72,9 +72,16 @@ const fixtures = () => {
         },
         {
             // 2026-09-07T15:30Z == Sep 7, 23:30 Manila (previous Manila day).
+            // Officially resolved by a responder: its casualty counts enter analytics.
             _id: 'r8', status: 'resolved', municipalityName: 'Cajidiocan',
             barangay: 'poblacion', resolvedAt: new Date('2026-09-07T15:30:00Z'),
-            casualties: { missing: 2 },
+            casualties: {
+                injured: 1,
+                fatalities: 0,
+                missing: 2,
+                recordedBy: 'res-1',
+                recordedAt: new Date('2026-09-07T15:30:00Z'),
+            },
             createdAt: new Date('2026-09-07T15:30:00Z'),
         },
         {
@@ -147,18 +154,42 @@ const evalGroupId = (doc, spec) => {
     return spec;
 };
 
+const evalExpr = (doc, expr) => {
+    if (typeof expr === 'string' && expr.startsWith('$')) return getPath(doc, expr.slice(1));
+    if (expr && typeof expr === 'object' && !Array.isArray(expr)) {
+        if (expr.$ifNull) {
+            for (const option of expr.$ifNull) {
+                const value = evalExpr(doc, option);
+                if (value !== null && value !== undefined) return value;
+            }
+            return null;
+        }
+        if (expr.$eq) {
+            const [left, right] = expr.$eq;
+            return evalExpr(doc, left) === evalExpr(doc, right);
+        }
+        if (expr.$ne) {
+            const [left, right] = expr.$ne;
+            return evalExpr(doc, left) !== evalExpr(doc, right);
+        }
+        if (expr.$and) {
+            return expr.$and.every((clause) => Boolean(evalExpr(doc, clause)));
+        }
+        if (expr.$cond) {
+            const [cond, whenTrue, whenFalse] = expr.$cond;
+            return evalExpr(doc, cond) ? evalExpr(doc, whenTrue) : evalExpr(doc, whenFalse);
+        }
+    }
+    return expr;
+};
+
 const evalSum = (docs, spec) => {
     if (spec === 1) return docs.length;
     if (typeof spec === 'string' && spec.startsWith('$')) {
         return docs.reduce((sum, doc) => sum + (Number(getPath(doc, spec.slice(1))) || 0), 0);
     }
-    if (spec?.$ifNull) {
-        const [path, fallback] = spec.$ifNull;
-        const field = typeof path === 'string' && path.startsWith('$') ? path.slice(1) : path;
-        return docs.reduce((sum, doc) => {
-            const value = getPath(doc, field);
-            return sum + (Number(value ?? fallback) || 0);
-        }, 0);
+    if (spec && typeof spec === 'object') {
+        return docs.reduce((sum, doc) => sum + (Number(evalExpr(doc, spec)) || 0), 0);
     }
     return 0;
 };
@@ -325,12 +356,13 @@ describe('admin analytics accuracy (in-memory fixtures)', () => {
         expect(byDay['2026-09-08']).toBe(5);
     });
 
-    test('barangay hotspots merge case variants and sum all casualty fields', async () => {
+    test('barangay hotspots merge case variants and sum only official responder casualties', async () => {
         const res = createResponse();
         await getAdminAnalytics({ user: cajidiocanAdmin }, res);
 
         const poblacion = data_rows(res).find((row) => row.barangay === 'Poblacion');
-        // r2 (Poblacion) + r7 (Poblacion) + r8 (poblacion, case-merged).
+        // r2 (Poblacion, verified reporter-only injured: 1 — excluded from casualty totals)
+        // + r7 (Poblacion, responding) + r8 (poblacion, case-merged, official responder casualties).
         // r5 dismissed (excluded), r4 belongs to San Fernando.
         expect(poblacion).toMatchObject({ count: 3, injured: 1, fatalities: 0, missing: 2 });
     });

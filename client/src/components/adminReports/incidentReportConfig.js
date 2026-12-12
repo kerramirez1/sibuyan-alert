@@ -40,13 +40,16 @@ export const ADMIN_REVIEWABLE_STATUSES = ['pending'];
 
 // --- Self-dispatch (responding before verification) -----------------------
 // A pending report may be responded to immediately when any casualty count
-// is above zero, or once the server-stamped selfDispatchOpensAt has passed.
+// is above zero OR possible fatalities were observed at intake, or once the
+// server-stamped selfDispatchOpensAt has passed.
 // A null casualty count means "unknown" and never opens the immediate path.
 // The window itself is never computed client-side; only the server's stamp
 // is read.
 
-export const hasReportedCasualties = (report) => ['injured', 'fatalities', 'missing']
-    .some((field) => (report?.casualties?.[field] || 0) > 0);
+export const hasReportedCasualties = (report) => (
+    Boolean(report?.possibleFatalitiesObserved)
+    || ['injured', 'fatalities', 'missing'].some((field) => (report?.casualties?.[field] || 0) > 0)
+);
 
 export const getSelfDispatchOpensAt = (report) => {
     if (report?.status !== 'pending' || !report?.selfDispatchOpensAt) return null;

@@ -38,6 +38,7 @@ const analyticsViewSchema = new mongoose.Schema(
             injured: Number,
             fatalities: Number,
             missing: Number,
+            recordedAt: Date,
         },
         casualtyTotal: Number,
         viewCount: Number,

@@ -10,6 +10,7 @@ import {
 } from '../utils/publicAnalytics.js';
 import { buildMunicipalReportScope, FALSE_INFORMATION_EXCLUSION } from '../utils/analyticsScope.js';
 import { resolveDispatchPolicy } from '../config/dispatchPolicy.js';
+import { officialCasualtySumExpr } from '../utils/casualtyCounts.js';
 
 const RESPONDER_ACTIVE_STATUSES = ['verified', 'transferred', 'responding'];
 const RESPONDER_PRIORITY_ZONE_SEVERITIES = ['critical', 'high'];
@@ -128,6 +129,8 @@ export const getAdminAnalytics = async (req, res) => {
                 { $sort: { _id: 1 } },
             ]),
             // Barangay hotspots across every published lifecycle state.
+            // Incident counts include all published reports; casualty totals
+            // count responder-recorded official casualties only.
             Report.aggregate([
                 { $match: { ...reportFilter, status: { $in: [...PUBLIC_REPORT_STATUSES] }, barangay: { $nin: [null, ''] } } },
                 {
@@ -135,9 +138,9 @@ export const getAdminAnalytics = async (req, res) => {
                         _id: { $toLower: '$barangay' },
                         barangay: { $first: '$barangay' },
                         count: { $sum: 1 },
-                        injured: { $sum: { $ifNull: ['$casualties.injured', 0] } },
-                        fatalities: { $sum: { $ifNull: ['$casualties.fatalities', 0] } },
-                        missing: { $sum: { $ifNull: ['$casualties.missing', 0] } },
+                        injured: officialCasualtySumExpr('injured'),
+                        fatalities: officialCasualtySumExpr('fatalities'),
+                        missing: officialCasualtySumExpr('missing'),
                     }
                 },
                 { $sort: { count: -1 } },
@@ -221,6 +224,7 @@ export const getResponderAnalytics = async (req, res) => {
                 { 'casualties.injured': { $gt: 0 } },
                 { 'casualties.fatalities': { $gt: 0 } },
                 { 'casualties.missing': { $gt: 0 } },
+                { possibleFatalitiesObserved: true },
                 {
                     createdAt: {
                         $lte: new Date(Date.now() - resolveDispatchPolicy().preVerificationWindowMs),
@@ -312,9 +316,9 @@ export const getResponderAnalytics = async (req, res) => {
                         _id: { $toLower: '$barangay' },
                         barangay: { $first: '$barangay' },
                         count: { $sum: 1 },
-                        injured: { $sum: { $ifNull: ['$casualties.injured', 0] } },
-                        fatalities: { $sum: { $ifNull: ['$casualties.fatalities', 0] } },
-                        missing: { $sum: { $ifNull: ['$casualties.missing', 0] } },
+                        injured: officialCasualtySumExpr('injured'),
+                        fatalities: officialCasualtySumExpr('fatalities'),
+                        missing: officialCasualtySumExpr('missing'),
                     },
                 },
                 { $sort: { count: -1 } },

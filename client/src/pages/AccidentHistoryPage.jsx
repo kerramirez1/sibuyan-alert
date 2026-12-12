@@ -19,7 +19,7 @@ import {
     isRecentlyRevalidated,
     setCachedData,
 } from '../utils/queryCache';
-import { getPhysicalMunicipality } from '../utils/incidentDetails';
+import { formatCasualtyMetric, getPhysicalMunicipality, hasOfficialCasualties } from '../utils/incidentDetails';
 import { getReportIncidentTypeLabel } from '../config/incidentTypes';
 import { useSocket } from '../context/SocketContext';
 import { useAuth } from '../context/AuthContext';
@@ -1008,10 +1008,13 @@ const AccidentHistoryPage = () => {
                                 const isExpanded = Boolean(expandedId && String(expandedId) === String(report?._id));
                                 const incidentDate = report.incidentTime || report.accidentTime || report.createdAt;
                                 const resolvedDate = getResolvedDate(report);
-                                const dossierInjured = Number(report.casualties?.injured || 0);
-                                const dossierFatalities = Number(report.casualties?.fatalities || 0);
-                                const dossierMissing = Number(report.casualties?.missing || 0);
-                                const casualtyCount = dossierInjured + dossierFatalities + dossierMissing;
+                                const officialCasualties = hasOfficialCasualties(report);
+                                const dossierInjured = officialCasualties ? formatCasualtyMetric(report.casualties?.injured) : 'Not recorded';
+                                const dossierFatalities = officialCasualties ? formatCasualtyMetric(report.casualties?.fatalities) : 'Not recorded';
+                                const dossierMissing = officialCasualties ? formatCasualtyMetric(report.casualties?.missing) : 'Not recorded';
+                                const casualtySummaryText = officialCasualties
+                                    ? `${dossierInjured} injured, ${dossierFatalities} fatal${typeof dossierMissing === 'number' ? `, ${dossierMissing} missing` : ''}`
+                                    : 'Not recorded';
 
                                 return (
                                     <article
@@ -1097,7 +1100,7 @@ const AccidentHistoryPage = () => {
                                                         ['Barangay', report.barangay || 'Not available'],
                                                         ['Resolved date', formatDate(resolvedDate, 'MMM d, yyyy h:mm a')],
                                                         ['Municipality', getPhysicalMunicipality(report) || 'Not available'],
-                                                        ['Casualties', casualtyCount ? `${dossierInjured} injured, ${dossierFatalities} fatal, ${dossierMissing} missing` : 'None recorded'],
+                                                        ['Casualties', casualtySummaryText],
                                                         ...(showFullDetails(report) ? [
                                                             ['Coordinates', getCoordinates(report)],
                                                             ['Reported by', report.reporter?.name || 'Anonymous'],

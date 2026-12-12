@@ -53,20 +53,31 @@ describe('Admin and Responder Casualty and Non-Duplicated Overview Inspection Fl
         evidenceCount: 1,
     };
 
-    test('1. Renders all three casualty metrics (Injured, Fatalities, Missing) inside Overview with correct values and ordering', () => {
+    test('1. Renders all three official casualty metrics (Injured, Fatalities, Missing) inside Overview for resolved reports', () => {
+        const officialReport = {
+            ...baseReport,
+            status: 'resolved',
+            casualties: {
+                injured: 4,
+                fatalities: 1,
+                missing: 2,
+                recordedBy: { id: 'resp-1', name: 'Ramon' },
+                recordedAt: '2026-08-20T09:00:00.000Z',
+            },
+        };
         render(
             <IncidentDetailsCoreSection
-                report={baseReport}
+                report={officialReport}
                 showCasualties
             />
         );
 
         // Section heading
         expect(screen.getByRole('heading', { level: 3, name: /Overview/i })).toBeInTheDocument();
-        expect(screen.getByText('Casualty summary')).toBeInTheDocument();
+        expect(screen.getByText(/Casualty summary/i)).toBeInTheDocument();
 
-        // Reported total
-        expect(screen.getByText(/Reported people affected:/i)).toBeInTheDocument();
+        // Official total
+        expect(screen.getByText(/Official people affected:/i)).toBeInTheDocument();
         expect(screen.getByText('7')).toBeInTheDocument(); // 4 + 1 + 2
 
         // Metric breakdown
@@ -80,46 +91,52 @@ describe('Admin and Responder Casualty and Non-Duplicated Overview Inspection Fl
         expect(screen.getByText('2')).toBeInTheDocument();
     });
 
-    test('2. Preserves and renders zero casualty values clearly', () => {
+    test('2. Preserves and renders explicit zero official casualty values clearly at resolution', () => {
         const zeroCasualtyReport = {
             ...baseReport,
+            status: 'resolved',
+            possibleFatalitiesObserved: true,
             casualties: {
                 injured: 0,
                 fatalities: 0,
                 missing: 0,
+                recordedBy: { id: 'resp-1', name: 'Ramon' },
+                recordedAt: '2026-08-20T09:00:00.000Z',
             },
         };
 
         render(
             <IncidentDetailsCoreSection
                 report={zeroCasualtyReport}
+                showOperationalFields
                 showCasualties
             />
         );
 
         const zeros = screen.getAllByText('0');
-        expect(zeros.length).toBe(3); // Injured, Fatalities, Missing all display 0
-        expect(screen.queryByText(/Reported people affected:/i)).not.toBeInTheDocument();
+        expect(zeros.length).toBe(3); // Injured, Fatalities, Missing all display explicit 0
+        expect(screen.queryByText(/Official people affected:/i)).not.toBeInTheDocument();
+        // Once officially resolved with 0 fatalities, pre-resolution warning disappears
+        expect(screen.queryByText(/Possible fatalities reported/i)).not.toBeInTheDocument();
     });
 
-    test('3. Municipal Admin Overview contains Casualty summary and unified Reporter info, with NO duplicate affected area or reporter section', () => {
+    test('3. Municipal Admin Overview contains Casualty summary, possible-fatalities warning pre-resolution, and unified Reporter info without duplicate sections', () => {
         render(
             <IncidentDetailsContent
-                report={baseReport}
+                report={{ ...baseReport, possibleFatalitiesObserved: true }}
                 viewerRole="municipal_admin"
                 user={{ role: 'municipal_admin' }}
             />
         );
 
-        // Overview region contains Casualty Summary
+        // Overview region contains Casualty Summary with reporter-entered Injured + staff warning (no fatality/missing numbers pre-resolution)
         const overviewSection = screen.getByRole('region', { name: /Overview/i });
         expect(overviewSection).toHaveTextContent('Casualty summary');
-        expect(overviewSection).toHaveTextContent('Injured');
+        expect(overviewSection).toHaveTextContent('Injured (reported)');
         expect(overviewSection).toHaveTextContent('4');
-        expect(overviewSection).toHaveTextContent('Fatalities');
-        expect(overviewSection).toHaveTextContent('1');
-        expect(overviewSection).toHaveTextContent('Missing');
-        expect(overviewSection).toHaveTextContent('2');
+        expect(overviewSection).toHaveTextContent(/Possible fatalities reported — confirm on scene/i);
+        expect(screen.queryByText(/^Fatalities$/i)).not.toBeInTheDocument();
+        expect(screen.queryByText(/^Missing$/i)).not.toBeInTheDocument();
 
         // Reporter name and email are rendered inside Overview only ONCE
         expect(overviewSection).toHaveTextContent('Maria Santos');
@@ -173,16 +190,39 @@ describe('Admin and Responder Casualty and Non-Duplicated Overview Inspection Fl
         expect(screen.queryByText(/No affected-area impacts recorded/i)).not.toBeInTheDocument();
     });
 
-    test('6. Overview casualty summary uses consistent 3-part format for guest/public viewers without operational details', () => {
-        render(
+    test('6. Overview casualty summary shows reported injured only pre-resolution and full 3-part format after official resolution for guest/public viewers', () => {
+        const { unmount } = render(
             <IncidentDetailsContent
-                report={baseReport}
+                report={{ ...baseReport, possibleFatalitiesObserved: true }}
                 viewerRole="guest"
             />
         );
 
-        const overviewSection = screen.getByRole('region', { name: /Overview/i });
-        expect(overviewSection).toHaveTextContent(/4 injured · 1 fatalities · 2 missing/i);
+        const preOverview = screen.getByRole('region', { name: /Overview/i });
+        expect(preOverview).toHaveTextContent(/4 injured/i);
+        expect(preOverview).not.toHaveTextContent(/fatalities/i);
+        expect(preOverview).not.toHaveTextContent(/missing/i);
+        expect(preOverview).not.toHaveTextContent(/Possible fatalities reported/i);
+        unmount();
+
+        render(
+            <IncidentDetailsContent
+                report={{
+                    ...baseReport,
+                    status: 'resolved',
+                    casualties: {
+                        injured: 4,
+                        fatalities: 1,
+                        missing: 2,
+                        recordedAt: '2026-08-20T09:00:00.000Z',
+                    },
+                }}
+                viewerRole="guest"
+            />
+        );
+
+        const postOverview = screen.getByRole('region', { name: /Overview/i });
+        expect(postOverview).toHaveTextContent(/4 injured · 1 fatalities · 2 missing/i);
     });
 
     test('7. Renders road-blocked safety indicator without repeating casualty counts', () => {
@@ -204,20 +244,22 @@ describe('Admin and Responder Casualty and Non-Duplicated Overview Inspection Fl
         expect(screen.getByText('Road blocked')).toBeInTheDocument();
     });
 
-    test('8. Pending report with { injured: 0, fatalities: 2, missing: 4 } renders exact numbers inside Overview without duplicate pending verification in casualty heading', () => {
+    test('8. Pending report shows reporter injured and staff possible-fatalities warning without fatality or missing numbers', () => {
         const pendingReport = {
             ...baseReport,
             status: 'pending',
+            possibleFatalitiesObserved: true,
             casualties: {
                 injured: 0,
-                fatalities: 2,
-                missing: 4,
+                fatalities: null,
+                missing: null,
             },
         };
 
         render(
             <IncidentDetailsCoreSection
                 report={pendingReport}
+                showOperationalFields
                 showCasualties
             />
         );
@@ -226,22 +268,15 @@ describe('Admin and Responder Casualty and Non-Duplicated Overview Inspection Fl
         expect(screen.getByText('Casualty summary')).toBeInTheDocument();
         expect(screen.queryByText('Report pending verification')).not.toBeInTheDocument();
 
-        // Total reported people affected is 6 (0 + 2 + 4)
-        expect(screen.getByText(/Reported people affected:/i)).toBeInTheDocument();
-        expect(screen.getByText('6')).toBeInTheDocument();
-
-        // Individual metric values: 0 is preserved as 0, never converted to "Pending verification"
-        expect(screen.getByText('Injured')).toBeInTheDocument();
+        // Explicit 0 injured is preserved as 0; possible fatalities shown as warning, never as a number
+        expect(screen.getByText('Injured (reported)')).toBeInTheDocument();
         expect(screen.getByText('0')).toBeInTheDocument();
-
-        expect(screen.getByText('Fatalities')).toBeInTheDocument();
-        expect(screen.getByText('2')).toBeInTheDocument();
-
-        expect(screen.getByText('Missing')).toBeInTheDocument();
-        expect(screen.getByText('4')).toBeInTheDocument();
+        expect(screen.getByRole('alert')).toHaveTextContent(/Possible fatalities reported — confirm on scene/i);
+        expect(screen.queryByText(/^Fatalities$/i)).not.toBeInTheDocument();
+        expect(screen.queryByText(/^Missing$/i)).not.toBeInTheDocument();
     });
 
-    test('9. Missing or null casualty fields default to 0 in the numeral scale', () => {
+    test('9. Missing or null casualty fields display unknown dash instead of collapsing to 0', () => {
         const emptyCasualtiesReport = {
             ...baseReport,
             status: 'pending',
@@ -259,19 +294,14 @@ describe('Admin and Responder Casualty and Non-Duplicated Overview Inspection Fl
             />
         );
 
-        const zeroCards = screen.getAllByText('0');
-        expect(zeroCards.length).toBe(3); // Injured, Fatalities, Missing
-        // Same numeral scale as a recorded count, muted so three empty metrics
-        // cannot out-shout a real casualty beside them.
-        zeroCards.forEach((card) => {
-            expect(card.className).toContain('text-xl');
-            expect(card.className).toContain('tabular-nums');
-            expect(card.className).toContain('text-slate-500');
-        });
-        expect(screen.queryByText('Not recorded')).not.toBeInTheDocument();
+        const unknownCard = screen.getByText('—');
+        expect(unknownCard.className).toContain('text-xl');
+        expect(unknownCard.className).toContain('tabular-nums');
+        expect(unknownCard.className).toContain('text-slate-500');
+        expect(screen.queryByText('0')).not.toBeInTheDocument();
     });
 
-    test('10. Invalid non-numeric strings or negative numbers also default to 0', () => {
+    test('10. Invalid non-numeric strings or negative numbers also display unknown dash', () => {
         const invalidCasualtiesReport = {
             ...baseReport,
             casualties: {
@@ -288,25 +318,26 @@ describe('Admin and Responder Casualty and Non-Duplicated Overview Inspection Fl
             />
         );
 
-        const zeroCards = screen.getAllByText('0');
-        expect(zeroCards.length).toBe(3);
-        expect(screen.queryByText('Not recorded')).not.toBeInTheDocument();
+        expect(screen.getByText('—')).toBeInTheDocument();
+        expect(screen.queryByText('0')).not.toBeInTheDocument();
     });
 
-    test('11. Verified report renders normalized numbers cleanly', () => {
-        const verifiedReport = {
+    test('11. Resolved report with official casualties renders normalized numbers cleanly', () => {
+        const resolvedReport = {
             ...baseReport,
-            status: 'verified',
+            status: 'resolved',
             casualties: {
                 injured: 1,
                 fatalities: 0,
                 missing: 0,
+                recordedBy: { id: 'resp-1', name: 'Ramon' },
+                recordedAt: '2026-08-20T09:00:00.000Z',
             },
         };
 
         render(
             <IncidentDetailsCoreSection
-                report={verifiedReport}
+                report={resolvedReport}
                 showCasualties
             />
         );
@@ -314,11 +345,9 @@ describe('Admin and Responder Casualty and Non-Duplicated Overview Inspection Fl
         expect(screen.queryByText('Report pending verification')).not.toBeInTheDocument();
         // Injured is 1 (card and header total)
         expect(screen.getAllByText('1').length).toBe(2);
-        // Fatalities and missing are 0
+        // Fatalities and missing are explicit 0
         expect(screen.getAllByText('0').length).toBe(2);
 
-        // The real casualty keeps the plain dark numeral this row always used;
-        // the two empty metrics step down to the muted grey.
         const valueCellOf = (label) => screen.getByText(label).nextElementSibling;
         expect(valueCellOf('Injured')).toHaveTextContent('1');
         expect(valueCellOf('Injured').className).toContain('text-gray-900');

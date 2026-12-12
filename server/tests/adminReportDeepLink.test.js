@@ -272,6 +272,7 @@ describe('municipality-scoped incident notification deep links', () => {
                                 { 'casualties.injured': { $gt: 0 } },
                                 { 'casualties.fatalities': { $gt: 0 } },
                                 { 'casualties.missing': { $gt: 0 } },
+                                { possibleFatalitiesObserved: true },
                                 { createdAt: { $lte: expect.any(Date) } },
                             ],
                         },

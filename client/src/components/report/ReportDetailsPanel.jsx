@@ -223,34 +223,54 @@ const ReportDetailsPanel = ({
                 <SectionHeader
                     id="casualties-heading"
                     step="3"
-                    title="Casualties and injuries"
-                    description="Leave a field blank if unknown. Enter zero only when you know there were none."
+                    title="Injuries and scene warning"
+                    description="Leave Injured blank if unknown. Enter zero only when you know nobody was hurt. Responders confirm and record official casualty counts upon resolution."
                 />
-                <div className="mt-4 grid grid-cols-3 gap-3">
-                    {[
-                        { name: 'casualties.injured', label: 'Injured', value: formData.casualties.injured },
-                        { name: 'casualties.fatalities', label: 'Fatalities', value: formData.casualties.fatalities },
-                        { name: 'casualties.missing', label: 'Missing', value: formData.casualties.missing },
-                    ].map((field) => (
-                        <div key={field.name}>
-                            <label htmlFor={field.name} className="field-label text-center">
-                                {field.label}
-                            </label>
+                <div className="mt-4 space-y-4">
+                    <div className="max-w-xs">
+                        <label htmlFor="casualties.injured" className="field-label">
+                            Injured <span className="font-normal normal-case tracking-normal text-gray-400 dark:text-gray-500">(optional)</span>
+                        </label>
+                        <input
+                            id="casualties.injured"
+                            type="number"
+                            inputMode="numeric"
+                            name="casualties.injured"
+                            aria-label="Injured"
+                            value={formData.casualties.injured}
+                            onChange={handleChange}
+                            min="0"
+                            max="999"
+                            placeholder="—"
+                            className="field-control text-center font-semibold tabular-nums"
+                        />
+                    </div>
+
+                    <div className="rounded-lg border border-gray-200 bg-gray-50/70 p-3.5 dark:border-white/10 dark:bg-white/[0.03]">
+                        <label
+                            htmlFor="possibleFatalitiesObserved"
+                            className="flex cursor-pointer items-start justify-between gap-3"
+                        >
+                            <span className="min-w-0">
+                                <span className="block text-sm font-semibold text-gray-900 dark:text-white">
+                                    Possible fatalities at the scene
+                                </span>
+                                <span className="mt-0.5 block text-xs text-gray-600 dark:text-gray-400">
+                                    Early warning for responders only — alerts them to prioritize dispatch and confirm on scene. Never displayed publicly or counted as an official fatality figure.
+                                </span>
+                            </span>
                             <input
-                                id={field.name}
-                                type="number"
-                                inputMode="numeric"
-                                name={field.name}
-                                aria-label={field.label}
-                                value={field.value}
+                                id="possibleFatalitiesObserved"
+                                type="checkbox"
+                                role="switch"
+                                name="possibleFatalitiesObserved"
+                                checked={Boolean(formData.possibleFatalitiesObserved)}
                                 onChange={handleChange}
-                                min="0"
-                                max="999"
-                                placeholder="—"
-                                className="field-control text-center font-semibold tabular-nums"
+                                aria-checked={Boolean(formData.possibleFatalitiesObserved)}
+                                className="mt-0.5 h-5 w-5 shrink-0 rounded border-gray-300 accent-red-700 focus:ring-2 focus:ring-red-500"
                             />
-                        </div>
-                    ))}
+                        </label>
+                    </div>
                 </div>
             </section>
             )}

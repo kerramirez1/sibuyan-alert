@@ -156,7 +156,12 @@ describe('P3: a failed report.save() after photo storage cleans up the stored ph
 
     const baseReq = (files = []) => ({
         params: { id: 'report123' },
-        body: { resolutionNotes: 'Debris cleared', photoIds: ['photo-1'] },
+        body: {
+            resolutionNotes: 'Debris cleared',
+            photoIds: ['photo-1'],
+            'casualties[injured]': '0',
+            'casualties[fatalities]': '0',
+        },
         files,
         user: { _id: 'user1', role: 'responder', agency: 'MDRRMO', assignedMunicipality: 'Cajidiocan' },
         app: { get: vi.fn().mockReturnValue({ emit: vi.fn() }) },

@@ -10,11 +10,13 @@ import {
 } from '../config/incidentCategories.js';
 import { CREATABLE_UNIT_TYPES, RESPONDER_UNIT_TYPES } from '../config/responderUnits.js';
 import { cleanupTempUploadFiles, collectRequestFiles } from './upload.js';
+import { parseOfficialResolutionCasualties } from '../utils/casualtyCounts.js';
 
+// Intake validates reporter-supplied `injured` only. Old offline-queued
+// payloads that still include `fatalities` or `missing` are never rejected
+// here; the create controller discards those fields (stored null).
 const REPORT_COUNT_FIELDS = [
     ['casualties', 'injured'],
-    ['casualties', 'fatalities'],
-    ['casualties', 'missing'],
 ];
 
 const readNestedOrMultipartValue = (bodyValue, group, field) => (
@@ -211,6 +213,16 @@ export const validateCreateReport = [
     body('confirmDistinct')
         .optional({ checkFalsy: true })
         .isIn(['true', 'false']).withMessage('confirmDistinct must be "true" or "false"'),
+    // Reporter-observed early warning toggle ("Possible fatalities at the scene").
+    // Multipart bodies arrive as strings; JSON bodies may send booleans.
+    body('possibleFatalitiesObserved')
+        .optional({ values: 'null' })
+        .custom((value) => {
+            if (value === '' || typeof value === 'boolean' || value === 'true' || value === 'false') {
+                return true;
+            }
+            throw new Error('possibleFatalitiesObserved must be a boolean');
+        }),
     // Client-generated idempotency key for offline report replays.
     body('clientReportId')
         .optional({ checkFalsy: true })
@@ -315,20 +327,22 @@ export const validateVerifyReport = [
     body('rejectionReason')
         .optional()
         .isLength({ max: 500 }).withMessage('Rejection reason cannot exceed 500 characters'),
-    // Optional admin casualty correction — same whole-number rule as intake.
-    // Custom (not isInt) so JSON numbers validate without string coercion.
+    // Optional admin casualty correction — limited to reporter-entered `injured`.
+    // Only responders hold authority to record fatalities or missing counts at
+    // resolution, so supplying those fields on verify is rejected.
     body('casualties.injured')
-        .optional()
-        .custom((value) => Number.isInteger(Number(value)) && Number(value) >= 0)
+        .optional({ values: 'null' })
+        .custom((value) => {
+            if (value === '') return true;
+            if (typeof value === 'boolean') return false;
+            const num = Number(value);
+            return Number.isInteger(num) && num >= 0;
+        })
         .withMessage('Injured count must be a non-negative whole number'),
     body('casualties.fatalities')
-        .optional()
-        .custom((value) => Number.isInteger(Number(value)) && Number(value) >= 0)
-        .withMessage('Fatalities count must be a non-negative whole number'),
+        .not().exists().withMessage('Only responders can record fatalities or missing counts at resolution'),
     body('casualties.missing')
-        .optional()
-        .custom((value) => Number.isInteger(Number(value)) && Number(value) >= 0)
-        .withMessage('Missing count must be a non-negative whole number'),
+        .not().exists().withMessage('Only responders can record fatalities or missing counts at resolution'),
     handleValidationErrors,
 ];
 
@@ -366,6 +380,13 @@ const resolveReportRules = [
     body('resolutionNotes')
         .optional()
         .isLength({ max: 1000 }).withMessage('Resolution notes cannot exceed 1000 characters'),
+    body().custom((_, { req }) => {
+        const parsed = parseOfficialResolutionCasualties(req.body);
+        if (!parsed.ok) {
+            throw new Error(parsed.message);
+        }
+        return true;
+    }),
 ];
 
 export const validateResolveReport = [...resolveReportRules, handleValidationErrors];

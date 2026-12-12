@@ -75,14 +75,52 @@ describe('excelExport workbook', () => {
         expect(value('Municipality')).toBe('Magdiwang');
         expect(value('Origin Municipality')).toBe('Cajidiocan');
         expect(value('Coordinates')).toBe('12.3926, 122.6799');
-        expect(value('Injured')).toBe(2);
-        expect(value('Missing')).toBe(1);
+        // Unresolved incident has no responder-recorded official casualties yet
+        expect(value('Injured')).toBe('Not recorded');
+        expect(value('Fatalities')).toBe('Not recorded');
+        expect(value('Missing')).toBe('Not recorded');
         expect(value('Responding Agencies')).toBe('MDRRMO, BFP');
         expect(value('Reporter')).toBe('Juan Dela Cruz');
 
         const reportedCell = row.getCell(labels.indexOf('Date Reported') + 1);
         expect(reportedCell.value instanceof Date).toBe(true);
         expect(reportedCell.numFmt).toBe('yyyy-mm-dd hh:mm');
+    });
+
+    test('exports official responder-recorded casualties for resolved reports and excludes legacy/reporter counts', () => {
+        const officialResolved = {
+            ...incident,
+            _id: 'official-1',
+            status: 'resolved',
+            resolvedAt: '2026-08-08T04:00:00.000Z',
+            casualties: {
+                injured: 2,
+                fatalities: 0,
+                missing: 1,
+                recordedBy: { id: 'resp-1', name: 'Ramon' },
+                recordedAt: '2026-08-08T04:00:00.000Z',
+            },
+        };
+        const legacyResolved = {
+            ...incident,
+            _id: 'legacy-1',
+            status: 'resolved',
+            resolvedAt: '2026-08-08T04:00:00.000Z',
+            casualties: { injured: 3, fatalities: 2, missing: 1 },
+        };
+
+        const workbook = build({ incidents: [officialResolved, legacyResolved] });
+        const sheet = workbook.getWorksheet('Incidents');
+        const labels = headerLabels(sheet);
+        const cellAt = (rowIndex, label) => sheet.getRow(rowIndex).getCell(labels.indexOf(label) + 1).value;
+
+        expect(cellAt(3, 'Injured')).toBe(2);
+        expect(cellAt(3, 'Fatalities')).toBe(0);
+        expect(cellAt(3, 'Missing')).toBe(1);
+
+        expect(cellAt(4, 'Injured')).toBe('Not recorded');
+        expect(cellAt(4, 'Fatalities')).toBe('Not recorded');
+        expect(cellAt(4, 'Missing')).toBe('Not recorded');
     });
 
     test('keeps headers and scope rows with empty datasets', () => {

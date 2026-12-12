@@ -66,9 +66,13 @@ describe('reportDraft', () => {
             formData: { ...baseForm(), incidentCategoryDetail: 'Flooding on the coastal road' },
             selectedLocation: null,
         })).toBe(true);
-        // Casualties only (Step 3).
+        // Casualties only (Step 3) — injured count or possible fatalities toggle.
         expect(isDraftWorthy({
-            formData: { ...baseForm(), casualties: { injured: '2', fatalities: '', missing: '' } },
+            formData: { ...baseForm(), casualties: { injured: '2' } },
+            selectedLocation: null,
+        })).toBe(true);
+        expect(isDraftWorthy({
+            formData: { ...baseForm(), possibleFatalitiesObserved: true },
             selectedLocation: null,
         })).toBe(true);
         // Non-default severity.
@@ -78,8 +82,14 @@ describe('reportDraft', () => {
         })).toBe(true);
     });
 
-    test('saves and restores fields without photos or tokens', () => {
-        const formData = { ...baseForm(), address: 'Near Municipal Hall', incidentTime: '2025-02-01T08:00' };
+    test('saves and restores injured and possibleFatalitiesObserved toggle state', () => {
+        const formData = {
+            ...baseForm(),
+            address: 'Near Municipal Hall',
+            incidentTime: '2025-02-01T08:00',
+            casualties: { injured: '2' },
+            possibleFatalitiesObserved: true,
+        };
         expect(saveReportDraft({
             formData,
             selectedLocation: { lat: 12.39261, lng: 122.67985 },
@@ -88,6 +98,8 @@ describe('reportDraft', () => {
 
         const restored = loadReportDraft();
         expect(restored.formData.address).toBe('Near Municipal Hall');
+        expect(restored.formData.casualties).toEqual({ injured: 2 });
+        expect(restored.formData.possibleFatalitiesObserved).toBe(true);
         expect(restored.selectedLocation).toEqual({ lat: 12.39261, lng: 122.67985 });
         expect(restored.locationCapture.source).toBe('gps');
 

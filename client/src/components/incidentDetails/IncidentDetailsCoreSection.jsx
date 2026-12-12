@@ -1,5 +1,11 @@
 import { formatIncidentTime as formatDate } from '../../utils/dateTimeUtils';
-import { formatIncidentLabel, getPhysicalMunicipality, normalizeCasualties } from '../../utils/incidentDetails';
+import {
+    formatIncidentLabel,
+    getPhysicalMunicipality,
+    hasOfficialCasualties,
+    normalizeCasualties,
+    POSSIBLE_FATALITIES_WARNING_TEXT,
+} from '../../utils/incidentDetails';
 import { isVerifiedReportReporter } from '../../utils/reporterVerification';
 import VerifiedReporterBadge from '../ui/VerifiedReporterBadge';
 
@@ -54,19 +60,26 @@ const DetailItem = ({ label, value, children }) => (
    with the count that matters. Non-zero figures keep the plain dark numeral this
    row has always used — the colour ramp belongs to the map's casualty band. */
 const CasualtyStatCard = ({ label, count }) => {
-    const value = typeof count === 'number' ? count : 0;
+    const isRecorded = typeof count === 'number';
+    const value = isRecorded ? count : '—';
 
     return (
         <div>
             <p className="text-[10px] font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400">{label}</p>
-            <p className={`mt-0.5 text-xl font-bold tabular-nums ${value > 0 ? 'text-gray-900 dark:text-white' : 'text-slate-500 dark:text-slate-400'}`}>
+            <p className={`mt-0.5 text-xl font-bold tabular-nums ${isRecorded && count > 0 ? 'text-gray-900 dark:text-white' : 'text-slate-500 dark:text-slate-400'}`}>
                 {value}
             </p>
         </div>
     );
 };
 
-export const CasualtySummaryRow = ({ casualties = {}, totalPeopleAffected = 0, className = '' }) => {
+export const CasualtySummaryRow = ({
+    casualties = {},
+    totalPeopleAffected = 0,
+    isOfficial = false,
+    showPossibleFatalitiesWarning = false,
+    className = '',
+}) => {
     const normalized = normalizeCasualties(casualties);
     const { injured, fatalities, missing } = normalized;
 
@@ -74,29 +87,48 @@ export const CasualtySummaryRow = ({ casualties = {}, totalPeopleAffected = 0, c
         <div className={className}>
             <div className="flex items-center justify-between gap-2 mb-2">
                 <h4 className="text-[10px] font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400">
-                    Casualty summary
+                    {isOfficial ? 'Casualty summary · Official' : 'Casualty summary'}
                 </h4>
-                {totalPeopleAffected > 0 && (
+                {isOfficial && totalPeopleAffected > 0 && (
                     <span className="text-[11px] font-medium text-gray-500 dark:text-gray-400">
-                        Reported people affected: <span className="font-semibold text-gray-900 dark:text-white">{totalPeopleAffected}</span>
+                        Official people affected: <span className="font-semibold text-gray-900 dark:text-white">{totalPeopleAffected}</span>
                     </span>
                 )}
             </div>
 
-            <div className="grid grid-cols-3 gap-3">
-                <CasualtyStatCard
-                    label="Injured"
-                    count={injured}
-                />
-                <CasualtyStatCard
-                    label="Fatalities"
-                    count={fatalities}
-                />
-                <CasualtyStatCard
-                    label="Missing"
-                    count={missing}
-                />
-            </div>
+            {isOfficial ? (
+                <div className="grid grid-cols-3 gap-3">
+                    <CasualtyStatCard
+                        label="Injured"
+                        count={injured}
+                    />
+                    <CasualtyStatCard
+                        label="Fatalities"
+                        count={fatalities}
+                    />
+                    <CasualtyStatCard
+                        label="Missing"
+                        count={missing}
+                    />
+                </div>
+            ) : (
+                <div className="space-y-2">
+                    <div className="grid grid-cols-1 gap-3">
+                        <CasualtyStatCard
+                            label="Injured (reported)"
+                            count={injured}
+                        />
+                    </div>
+                    {showPossibleFatalitiesWarning && (
+                        <p
+                            role="alert"
+                            className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-800 dark:border-red-500/30 dark:bg-red-950/40 dark:text-red-200"
+                        >
+                            {POSSIBLE_FATALITIES_WARNING_TEXT}
+                        </p>
+                    )}
+                </div>
+            )}
         </div>
     );
 };
@@ -120,11 +152,14 @@ const IncidentDetailsCoreSection = ({
     const barangay = report.barangay || 'Not specified';
     const respondingAgency = getRespondingAgencyText(report);
 
+    const officialCasualties = hasOfficialCasualties(report);
+    const showPossibleFatalitiesWarning = Boolean(
+        showOperationalFields
+        && !officialCasualties
+        && report?.possibleFatalitiesObserved === true
+    );
     const normalizedCasualties = normalizeCasualties(report.casualties);
-    // The numeric halves, so the one-line breakdown below cannot print a written
-    // fallback where a count belongs. `totalPeopleAffected` is already the sum of
-    // these, so an all-zero record still summarizes as "None recorded".
-    const { injuredNum, fatalitiesNum, missingNum, totalPeopleAffected } = normalizedCasualties;
+    const { injured, missing, injuredNum, fatalitiesNum, missingNum, totalPeopleAffected } = normalizedCasualties;
 
     const renderInternalCasualties = showCasualties || showOperationalFields;
 
@@ -190,9 +225,14 @@ const IncidentDetailsCoreSection = ({
 
                 {showCasualtiesSummary && !renderInternalCasualties && (
                     <DetailItem label="Casualties">
-                        {totalPeopleAffected > 0 ? (
+                        {officialCasualties ? (
                             <span className="font-semibold text-amber-700 dark:text-amber-300">
-                                {injuredNum} injured · {fatalitiesNum} fatalities · {missingNum} missing
+                                {injuredNum} injured · {fatalitiesNum} fatalities
+                                {typeof missing === 'number' ? ` · ${missingNum} missing` : ''}
+                            </span>
+                        ) : typeof injured === 'number' && injured > 0 ? (
+                            <span className="font-semibold text-amber-700 dark:text-amber-300">
+                                {injured} injured
                             </span>
                         ) : (
                             'None recorded'
@@ -206,6 +246,8 @@ const IncidentDetailsCoreSection = ({
                 <CasualtySummaryRow
                     casualties={report.casualties}
                     totalPeopleAffected={totalPeopleAffected}
+                    isOfficial={officialCasualties}
+                    showPossibleFatalitiesWarning={showPossibleFatalitiesWarning}
                 />
             )}
         </section>

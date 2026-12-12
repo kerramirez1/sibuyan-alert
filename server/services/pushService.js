@@ -104,11 +104,17 @@ export const sendPushToUsers = async (users, payload) => {
 export const pushTemplates = {
     newReport: (report) => ({
         title: 'New Accident Report',
-        message: `Accident reported at ${report.address}`,
+        message: report?.possibleFatalitiesObserved
+            ? `Accident reported at ${report.address} — Possible fatalities reported; confirm on scene.`
+            : `Accident reported at ${report.address}`,
         tag: `report-${report._id}`,
         url: `/dashboard?report=${report._id}`,
         requireInteraction: true,
-        data: { reportId: report._id, type: 'new_report' },
+        data: {
+            reportId: report._id,
+            type: 'new_report',
+            ...(report?.possibleFatalitiesObserved ? { possibleFatalitiesObserved: true } : {}),
+        },
     }),
     reportVerified: (report) => ({
         title: 'Report Verified',
@@ -153,13 +159,18 @@ export const pushTemplates = {
      */
     dispatchEscalated: (report, { escalationCount = 1, maxEscalations = 1 } = {}) => ({
         title: escalationCount >= maxEscalations ? 'STILL UNACKNOWLEDGED' : 'No unit has acknowledged',
-        message: `No responder has confirmed receipt at ${report.address}. Attempt ${escalationCount} of ${maxEscalations}.`,
+        message: `No responder has confirmed receipt at ${report.address}.${report?.possibleFatalitiesObserved ? ' Possible fatalities reported; confirm on scene.' : ''} Attempt ${escalationCount} of ${maxEscalations}.`,
         tag: `report-${report._id}`,
         url: `/admin/reports?id=${report._id}`,
         renotify: true,
         requireInteraction: true,
         vibrate: [300, 120, 300, 120, 300],
-        data: { reportId: report._id, type: 'dispatch_escalated', escalationCount },
+        data: {
+            reportId: report._id,
+            type: 'dispatch_escalated',
+            escalationCount,
+            ...(report?.possibleFatalitiesObserved ? { possibleFatalitiesObserved: true } : {}),
+        },
     }),
 };
 

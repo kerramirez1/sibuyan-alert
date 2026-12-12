@@ -23,7 +23,10 @@ import {
     isMunicipalAdminInReportScope,
 } from '../utils/reportAccess.js';
 import { toOperationalReport, toOperationalReportSummary } from '../utils/operationalReport.js';
-import { normalizeCasualtyCounts } from '../utils/casualtyCounts.js';
+import {
+    normalizeVerifyCasualtyCorrection,
+    parseOfficialResolutionCasualties,
+} from '../utils/casualtyCounts.js';
 import { calculateReportPriority } from '../utils/reportPriority.js';
 import { resolveQueryPolicy } from '../config/queryPolicy.js';
 import { invalidate } from '../utils/apiCache.js';
@@ -505,6 +508,7 @@ export const getAllReports = async (req, res) => {
                 { 'casualties.injured': { $gt: 0 } },
                 { 'casualties.fatalities': { $gt: 0 } },
                 { 'casualties.missing': { $gt: 0 } },
+                { possibleFatalitiesObserved: true },
                 { createdAt: { $lte: selfDispatchCutoff } },
             ],
         };
@@ -744,6 +748,7 @@ export const getAllReports = async (req, res) => {
                 .populate('reporter', reporterProjection)
                 .populate('respondedBy', 'name email agency assignedMunicipality')
                 .populate('resolvedBy', 'name email agency assignedMunicipality')
+            .populate('casualties.recordedBy', 'name agency assignedMunicipality')
                 .populate('responders.user', 'name agency assignedMunicipality')
                 .populate('municipality', 'name code')
                 .sort(sortSpec)
@@ -858,6 +863,7 @@ export const getOperationalReportById = async (req, res) => {
             .populate('verifiedBy', 'name')
             .populate('respondedBy', 'name email agency assignedMunicipality')
             .populate('resolvedBy', 'name email agency assignedMunicipality')
+            .populate('casualties.recordedBy', 'name agency assignedMunicipality')
             .populate('responders.user', 'name agency assignedMunicipality')
             .populate('transferHistory.transferredBy', 'name role assignedMunicipality')
             .populate('transferHistory.decidedBy', 'name role assignedMunicipality')
@@ -987,9 +993,9 @@ export const verifyReport = async (req, res) => {
             });
         }
 
-        // MVP correction path: the reviewing admin may fix citizen-entered
-        // casualty counts before publication. Accepted on verify only —
-        // casualties are immutable once the incident leaves pending.
+        // Admin verify-time casualty correction is limited to reporter-entered
+        // `injured`. Only responders may record fatalities or missing counts
+        // at resolution; supplying those fields here is refused.
         const { casualties: casualtyCorrection } = req.body;
         let casualtyUpdate;
         if (casualtyCorrection !== undefined) {
@@ -999,14 +1005,20 @@ export const verifyReport = async (req, res) => {
                     message: 'Casualty corrections are only accepted when verifying a report',
                 });
             }
-            const correction = normalizeCasualtyCounts(casualtyCorrection);
-            if (!correction) {
+            const correction = normalizeVerifyCasualtyCorrection(casualtyCorrection);
+            if (!correction.ok) {
                 return res.status(400).json({
                     success: false,
-                    message: 'Casualty counts must be non-negative whole numbers',
+                    message: correction.message,
                 });
             }
-            casualtyUpdate = correction;
+            casualtyUpdate = {
+                injured: correction.injured,
+                fatalities: report.casualties?.fatalities ?? null,
+                missing: report.casualties?.missing ?? null,
+                recordedBy: null,
+                recordedAt: null,
+            };
         }
 
         // Atomic claim: exactly one concurrent verify/reject wins. The
@@ -1036,7 +1048,9 @@ export const verifyReport = async (req, res) => {
             };
             if (casualtyUpdate) {
                 verifySet.casualties = casualtyUpdate;
-                verifySet.priority = calculateReportPriority(report.severity, casualtyUpdate);
+                verifySet.priority = calculateReportPriority(report.severity, casualtyUpdate, {
+                    possibleFatalitiesObserved: Boolean(report.possibleFatalitiesObserved),
+                });
             }
             atomicUpdateDoc = {
                 $set: verifySet,
@@ -1062,7 +1076,9 @@ export const verifyReport = async (req, res) => {
                 // findOneAndUpdate bypasses the pre-save hook, so the priority
                 // recalculation the hook would have run is applied here with the
                 // identical derivation (shared helper).
-                atomicUpdate.priority = calculateReportPriority(report.severity, casualtyUpdate);
+                atomicUpdate.priority = calculateReportPriority(report.severity, casualtyUpdate, {
+                    possibleFatalitiesObserved: Boolean(report.possibleFatalitiesObserved),
+                });
             }
 
             // Verification is the moment the incident is handed to responders, so
@@ -1221,13 +1237,21 @@ export const verifyReport = async (req, res) => {
                 console.log(`📢 Notifying ${responders.length} responders in ${report.municipalityName}`);
 
                 for (const responder of responders) {
+                    const fatalityNotice = report.possibleFatalitiesObserved
+                        ? ' Possible fatalities reported; confirm on scene.'
+                        : '';
                     await Notification.createAndSend(
                         {
                             recipient: responder._id,
                             type: 'report_verified',
                             title: 'New Verified Incident',
-                            message: `${report.incidentType || report.incidentCategory} at ${report.address || 'Unknown Location'} — requires response.`,
-                            data: { reportId: report._id, status: 'verified', severity: report.severity },
+                            message: `${report.incidentType || report.incidentCategory} at ${report.address || 'Unknown Location'} —${fatalityNotice} requires response.`,
+                            data: {
+                                reportId: report._id,
+                                status: 'verified',
+                                severity: report.severity,
+                                ...(report.possibleFatalitiesObserved ? { possibleFatalitiesObserved: true } : {}),
+                            },
                         },
                         io
                     );
@@ -2167,7 +2191,8 @@ export const respondToReport = async (req, res) => {
         // opens the immediate path — only the timed one.
         const dispatchPolicy = resolveDispatchPolicy();
         const hasCasualties = ['injured', 'fatalities', 'missing']
-            .some((field) => (report.casualties?.[field] || 0) > 0);
+            .some((field) => (report.casualties?.[field] || 0) > 0)
+            || report.possibleFatalitiesObserved === true;
         const selfDispatchOpensAt = report.createdAt
             ? new Date(new Date(report.createdAt).getTime() + dispatchPolicy.preVerificationWindowMs)
             : null;
@@ -2217,6 +2242,7 @@ export const respondToReport = async (req, res) => {
                             { 'casualties.injured': { $gt: 0 } },
                             { 'casualties.fatalities': { $gt: 0 } },
                             { 'casualties.missing': { $gt: 0 } },
+                            { possibleFatalitiesObserved: true },
                             { createdAt: { $lte: new Date(respondedAt.getTime() - dispatchPolicy.preVerificationWindowMs) } },
                         ],
                     },
@@ -2529,6 +2555,19 @@ export const resolveReport = async (req, res) => {
             });
         }
 
+        // Responders must record official casualties (injured and fatalities
+        // required, explicit 0 allowed; missing optional) before closing an
+        // incident. Checked before any resolution photo reaches GridFS so a
+        // rejected request stores nothing and cleans up temp files.
+        const officialCasualtiesResult = parseOfficialResolutionCasualties(req.body);
+        if (!officialCasualtiesResult.ok) {
+            await cleanupTempUploadFiles(req.files);
+            return res.status(400).json({
+                success: false,
+                message: officialCasualtiesResult.message,
+            });
+        }
+
         // Resolution photos ride the same multipart request so they are stored
         // atomically with the resolve. They land in `resolutionImages` — never
         // in the reporter's `images[]` — with the same URL shape as evidence.
@@ -2578,11 +2617,19 @@ export const resolveReport = async (req, res) => {
             await cleanupTempUploadFiles(req.files);
         }
 
-        // Update report
+        // Update report with official responder-recorded casualties
+        const resolvedAt = new Date();
         report.status = 'resolved';
         report.resolvedBy = responder._id;
-        report.resolvedAt = new Date();
+        report.resolvedAt = resolvedAt;
         report.resolutionNotes = resolutionNotes || '';
+        report.casualties = {
+            injured: officialCasualtiesResult.casualties.injured,
+            fatalities: officialCasualtiesResult.casualties.fatalities,
+            missing: officialCasualtiesResult.casualties.missing,
+            recordedBy: responder._id,
+            recordedAt: resolvedAt,
+        };
         // The flag rides the same save as resolvedBy/resolvedAt, so who
         // closed it and when are already the record of who flagged it.
         if (isFalseInformation) report.isFalseInformation = true;
@@ -2600,6 +2647,7 @@ export const resolveReport = async (req, res) => {
         // Populate for response
         await report.populate('respondedBy', 'name email agency assignedMunicipality');
         await report.populate('resolvedBy', 'name email agency assignedMunicipality');
+        await report.populate('casualties.recordedBy', 'name agency assignedMunicipality');
 
         // Get Socket.io instance
         const io = req.app.get('io');
@@ -3035,19 +3083,25 @@ export const decideTransfer = async (req, res) => {
                     }).select('_id'),
                 ]);
 
+                const transferFatalityNotice = updatedReport.possibleFatalitiesObserved && updatedReport.status !== 'resolved'
+                    ? ' Possible fatalities reported; confirm on scene.'
+                    : '';
                 await notifyTransferDecisionRecipients({
                     recipientIds: targetResponders.map((u) => u._id),
                     payload: {
                         type: 'report_transferred',
                         title: 'Incident Transferred',
                         message: truncateNotificationMessage(
-                            `Incident at ${updatedReport.address} has been transferred to your municipality from ${pendingEntry.fromMunicipalityName}. Reason: ${pendingEntry.reason}`
+                            `Incident at ${updatedReport.address} has been transferred to your municipality from ${pendingEntry.fromMunicipalityName}. Reason: ${pendingEntry.reason}${transferFatalityNotice}`
                         ),
                         data: {
                             reportId: updatedReport._id,
                             fromMunicipality: pendingEntry.fromMunicipalityName,
                             toMunicipality: pendingEntry.toMunicipalityName,
                             reason: pendingEntry.reason,
+                            ...(updatedReport.possibleFatalitiesObserved && updatedReport.status !== 'resolved'
+                                ? { possibleFatalitiesObserved: true }
+                                : {}),
                         },
                     },
                     io,

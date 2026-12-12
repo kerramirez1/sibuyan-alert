@@ -147,9 +147,36 @@ const ResolutionPhotoPicker = ({ actions }) => {
     );
 };
 
+const isWholeNumberInput = (raw) => {
+    if (raw === undefined || raw === null) return false;
+    const text = typeof raw === 'number' ? String(raw) : String(raw).trim();
+    return text !== '' && /^\d+$/.test(text);
+};
+
 const IncidentActionDialogs = ({ actions, municipality }) => {
     const { resolveDialog } = actions;
     const unverifiedConfirmDialog = actions.unverifiedConfirmDialog || { open: false, report: null };
+    const resolveCasualties = resolveDialog.casualties || { injured: '', fatalities: '', missing: '' };
+    const casualtiesIncomplete = !isWholeNumberInput(resolveCasualties.injured)
+        || !isWholeNumberInput(resolveCasualties.fatalities)
+        || (
+            resolveCasualties.missing !== ''
+            && resolveCasualties.missing !== null
+            && resolveCasualties.missing !== undefined
+            && !isWholeNumberInput(resolveCasualties.missing)
+        );
+    const updateResolveCasualty = (field, value) => {
+        actions.setResolveDialog((current) => ({
+            ...current,
+            casualties: {
+                injured: '',
+                fatalities: '',
+                missing: '',
+                ...current.casualties,
+                [field]: value,
+            },
+        }));
+    };
 
     return (
         <>
@@ -181,6 +208,74 @@ const IncidentActionDialogs = ({ actions, municipality }) => {
                 <p className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900">
                     Confirm that the response is complete. The reporter will be notified and the incident will be closed.
                 </p>
+                {resolveDialog.report?.possibleFatalitiesObserved === true && (
+                    <p
+                        role="alert"
+                        className="mb-4 rounded-lg border border-red-200 bg-red-50 p-3 text-xs font-medium text-red-900"
+                    >
+                        Possible fatalities were reported at intake — confirm on scene and record the official counts below.
+                    </p>
+                )}
+                <fieldset className="mb-4">
+                    <legend className="text-sm font-semibold text-gray-800">
+                        Official casualties <span className="font-normal text-gray-500">(responder-recorded)</span>
+                    </legend>
+                    <p className="mt-1 text-xs text-gray-500">
+                        Injured and fatalities are required (enter 0 if none). Missing is optional.
+                    </p>
+                    <div className="mt-2.5 grid grid-cols-3 gap-2.5">
+                        <div>
+                            <label htmlFor="resolve-casualties-injured" className="block text-xs font-semibold text-gray-700">
+                                Injured <span className="text-red-600">*</span>
+                            </label>
+                            <input
+                                id="resolve-casualties-injured"
+                                type="number"
+                                inputMode="numeric"
+                                min="0"
+                                step="1"
+                                required
+                                value={resolveCasualties.injured}
+                                onChange={(event) => updateResolveCasualty('injured', event.target.value)}
+                                placeholder="0"
+                                className="mt-1 w-full rounded-lg border border-gray-300 px-2.5 py-2 text-center text-sm font-semibold tabular-nums focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-100"
+                            />
+                        </div>
+                        <div>
+                            <label htmlFor="resolve-casualties-fatalities" className="block text-xs font-semibold text-gray-700">
+                                Fatalities <span className="text-red-600">*</span>
+                            </label>
+                            <input
+                                id="resolve-casualties-fatalities"
+                                type="number"
+                                inputMode="numeric"
+                                min="0"
+                                step="1"
+                                required
+                                value={resolveCasualties.fatalities}
+                                onChange={(event) => updateResolveCasualty('fatalities', event.target.value)}
+                                placeholder="0"
+                                className="mt-1 w-full rounded-lg border border-gray-300 px-2.5 py-2 text-center text-sm font-semibold tabular-nums focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-100"
+                            />
+                        </div>
+                        <div>
+                            <label htmlFor="resolve-casualties-missing" className="block text-xs font-semibold text-gray-700">
+                                Missing <span className="font-normal text-gray-500">(opt.)</span>
+                            </label>
+                            <input
+                                id="resolve-casualties-missing"
+                                type="number"
+                                inputMode="numeric"
+                                min="0"
+                                step="1"
+                                value={resolveCasualties.missing}
+                                onChange={(event) => updateResolveCasualty('missing', event.target.value)}
+                                placeholder="—"
+                                className="mt-1 w-full rounded-lg border border-gray-300 px-2.5 py-2 text-center text-sm font-semibold tabular-nums focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-100"
+                            />
+                        </div>
+                    </div>
+                </fieldset>
                 <label className="block">
                     <span className="text-sm font-semibold text-gray-800">Resolution notes {resolveDialog.isFalseInformation
                         ? <span className="font-normal text-gray-500">(required)</span>
@@ -212,7 +307,10 @@ const IncidentActionDialogs = ({ actions, municipality }) => {
                         onClick={actions.confirmResolve}
                         tone="success"
                         loading={actions.resolveLoading}
-                        disabled={Boolean(resolveDialog.isFalseInformation) && !(resolveDialog.resolutionNotes || '').trim()}
+                        disabled={
+                            casualtiesIncomplete
+                            || (Boolean(resolveDialog.isFalseInformation) && !(resolveDialog.resolutionNotes || '').trim())
+                        }
                     >
                         <HiOutlineBadgeCheck className="h-4 w-4" aria-hidden="true" />
                         Confirm resolved

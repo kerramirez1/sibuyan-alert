@@ -27,6 +27,8 @@
  * without a second source of truth.
  */
 
+import { OFFICIAL_CASUALTY_EXPR } from '../utils/casualtyCounts.js';
+
 export const ANALYTICS_VIEW_NAME = 'analytics_view';
 export const ANALYTICS_VIEW_SOURCE = 'reports';
 
@@ -56,11 +58,20 @@ export const buildAnalyticsViewPipeline = () => ([
             incidentDate: {
                 $ifNull: ['$incidentTime', { $ifNull: ['$accidentTime', '$createdAt'] }],
             },
+            // Analytics casualty totals count official responder-recorded
+            // casualties only. Unresolved reports and legacy reports without
+            // responder attribution contribute 0.
             casualtyTotal: {
-                $add: [
-                    { $ifNull: ['$casualties.injured', 0] },
-                    { $ifNull: ['$casualties.fatalities', 0] },
-                    { $ifNull: ['$casualties.missing', 0] },
+                $cond: [
+                    OFFICIAL_CASUALTY_EXPR,
+                    {
+                        $add: [
+                            { $ifNull: ['$casualties.injured', 0] },
+                            { $ifNull: ['$casualties.fatalities', 0] },
+                            { $ifNull: ['$casualties.missing', 0] },
+                        ],
+                    },
+                    0,
                 ],
             },
             respondersCount: {
@@ -102,8 +113,26 @@ export const buildAnalyticsViewPipeline = () => ([
             resolvedAt: 1,
             createdAt: 1,
             updatedAt: 1,
-            // Impact measures
-            casualties: 1,
+            // Impact measures — official responder-recorded casualties only;
+            // reporter injured, legacy counts, and the possible-fatalities
+            // warning flag never enter D7 analytics.
+            casualties: {
+                $cond: [
+                    OFFICIAL_CASUALTY_EXPR,
+                    {
+                        injured: '$casualties.injured',
+                        fatalities: '$casualties.fatalities',
+                        missing: '$casualties.missing',
+                        recordedAt: '$casualties.recordedAt',
+                    },
+                    {
+                        injured: null,
+                        fatalities: null,
+                        missing: null,
+                        recordedAt: null,
+                    },
+                ],
+            },
             casualtyTotal: 1,
             viewCount: 1,
             respondersCount: 1,

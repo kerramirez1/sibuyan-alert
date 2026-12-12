@@ -14,7 +14,14 @@ import {
     hasReportedCasualties,
     respondedBeforeVerification,
 } from '../adminReports/incidentReportConfig';
-import { formatIncidentLabel, getIncidentDetailViewModel, getTransferLine, normalizeCasualties } from '../../utils/incidentDetails';
+import {
+    formatIncidentLabel,
+    getIncidentDetailViewModel,
+    getTransferLine,
+    hasOfficialCasualties,
+    normalizeCasualties,
+    POSSIBLE_FATALITIES_WARNING_TEXT,
+} from '../../utils/incidentDetails';
 import { getIncidentVisibilityRules } from '../../utils/incidentDetailsVisibility';
 import { getMapCoordinates } from '../../utils/mapReports';
 import { formatIncidentTime, formatIncidentRelativeTime } from '../../utils/dateTimeUtils';
@@ -102,15 +109,17 @@ const CASUALTY_NUMERAL_TONES = {
 const ZERO_NUMERAL_TONE = 'text-slate-500 dark:text-slate-400';
 
 const CasualtyStat = ({ label, count, toneKey }) => {
-    // null / undefined / blank / unparseable all land here as 0.
-    const value = typeof count === 'number' ? count : 0;
+    // null / undefined / blank stays unknown ('—'), never collapsed to 0.
+    // An explicit 0 is a real recorded zero and renders as 0.
+    const isRecorded = typeof count === 'number';
+    const value = isRecorded ? count : '—';
 
     return (
         <div className="min-w-0">
             <dt className="text-[10px] font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400">
                 {label}
             </dt>
-            <dd className={`mt-1 font-display text-[22px] font-bold leading-none tabular-nums ${value > 0 ? CASUALTY_NUMERAL_TONES[toneKey] : ZERO_NUMERAL_TONE}`}>
+            <dd className={`mt-1 font-display text-[22px] font-bold leading-none tabular-nums ${isRecorded && count > 0 ? CASUALTY_NUMERAL_TONES[toneKey] : ZERO_NUMERAL_TONE}`}>
                 {value}
             </dd>
         </div>
@@ -120,8 +129,8 @@ const CasualtyStat = ({ label, count, toneKey }) => {
 /* The band the casualty figures sit in: a wash that reports the record's worst
    figure, so "is anyone hurt" is answerable without reading three numbers. All
    zeros stay neutral — an empty row is not an emergency. */
-const getCasualtyBandTone = ({ fatalitiesNum = 0, injuredNum = 0, missingNum = 0 } = {}) => {
-    if (fatalitiesNum > 0) return 'border-red-100 bg-red-50/60 dark:border-red-500/20 dark:bg-red-500/[0.07]';
+const getCasualtyBandTone = ({ fatalitiesNum = 0, injuredNum = 0, missingNum = 0, possibleFatalitiesWarning = false } = {}) => {
+    if (fatalitiesNum > 0 || possibleFatalitiesWarning) return 'border-red-100 bg-red-50/60 dark:border-red-500/20 dark:bg-red-500/[0.07]';
     if (injuredNum > 0 || missingNum > 0) return 'border-amber-100 bg-amber-50/60 dark:border-amber-500/20 dark:bg-amber-500/[0.07]';
     return 'border-gray-100 bg-gray-50/70 dark:border-white/10 dark:bg-white/[0.03]';
 };
@@ -265,8 +274,14 @@ const MapIncidentDetails = ({
         || selfDispatchWaitMs > 0
     );
 
+    const officialCasualties = hasOfficialCasualties(displayedReport);
+    const showPossibleFatalitiesWarning = Boolean(
+        isOperational
+        && !officialCasualties
+        && displayedReport?.possibleFatalitiesObserved === true
+    );
     const normalizedCasualties = normalizeCasualties(displayedReport?.casualties);
-    const { injured, fatalities, missing, injuredNum, fatalitiesNum, missingNum, isAllZeroOrUnrecorded } = normalizedCasualties;
+    const { injured, fatalities, missing, injuredNum, fatalitiesNum, missingNum } = normalizedCasualties;
 
     const evidenceDescriptor = displayedReport?.evidence;
     const effectiveViewerAccess = visibility.viewerAccess;
@@ -541,24 +556,55 @@ const MapIncidentDetails = ({
                         )}
                     </dl>
 
-                    {/* Casualty summary — the one band in the pane, because it is
-                        the one group of facts that belongs together: three figures
-                        answering a single question about the people involved. */}
-                    <div className={`mt-2.5 rounded-lg border p-2.5 ${getCasualtyBandTone({ fatalitiesNum, injuredNum, missingNum })}`}>
-                        <h5 className="text-[10px] font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400">
-                            Casualty summary
-                        </h5>
+                    {/* Casualty summary — before resolution, show reporter-reported
+                        injured only (plus staff-only possible-fatalities warning
+                        when flagged); never show fatality or missing numbers
+                        pre-resolution. After resolution, show official
+                        responder-recorded casualties. */}
+                    <div
+                        className={`mt-2.5 rounded-lg border p-2.5 ${getCasualtyBandTone({
+                            fatalitiesNum: officialCasualties ? fatalitiesNum : 0,
+                            injuredNum,
+                            missingNum: officialCasualties ? missingNum : 0,
+                            possibleFatalitiesWarning: showPossibleFatalitiesWarning,
+                        })}`}
+                    >
+                        <div className="flex items-center justify-between gap-2">
+                            <h5 className="text-[10px] font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400">
+                                Casualty summary
+                            </h5>
+                            {officialCasualties && (
+                                <span className="text-[10px] font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">
+                                    Official
+                                </span>
+                            )}
+                        </div>
 
-                        <dl className="mt-2 grid grid-cols-3 gap-2">
-                            <CasualtyStat label="Injured" count={injured} toneKey="injured" />
-                            <CasualtyStat label="Fatalities" count={fatalities} toneKey="fatalities" />
-                            <CasualtyStat label="Missing" count={missing} toneKey="missing" />
-                        </dl>
-
-                        {isAllZeroOrUnrecorded && typeof injured !== 'number' && typeof fatalities !== 'number' && typeof missing !== 'number' && (
-                            <p className="mt-2 text-[11px] leading-relaxed text-gray-500 dark:text-gray-400">
-                                No casualty information recorded.
-                            </p>
+                        {officialCasualties ? (
+                            <dl className="mt-2 grid grid-cols-3 gap-2">
+                                <CasualtyStat label="Injured" count={injured} toneKey="injured" />
+                                <CasualtyStat label="Fatalities" count={fatalities} toneKey="fatalities" />
+                                <CasualtyStat label="Missing" count={missing} toneKey="missing" />
+                            </dl>
+                        ) : (
+                            <>
+                                <dl className="mt-2 grid grid-cols-1 gap-2">
+                                    <CasualtyStat label="Injured" count={injured} toneKey="injured" />
+                                </dl>
+                                {showPossibleFatalitiesWarning && (
+                                    <p
+                                        role="alert"
+                                        className="mt-2 rounded border border-red-200 bg-white/80 px-2 py-1.5 text-[11px] font-semibold text-red-800 dark:border-red-500/30 dark:bg-red-950/40 dark:text-red-200"
+                                    >
+                                        {POSSIBLE_FATALITIES_WARNING_TEXT}
+                                    </p>
+                                )}
+                                {typeof injured !== 'number' && !showPossibleFatalitiesWarning && (
+                                    <p className="mt-2 text-[11px] leading-relaxed text-gray-500 dark:text-gray-400">
+                                        No casualty information recorded.
+                                    </p>
+                                )}
+                            </>
                         )}
                     </div>
                 </section>

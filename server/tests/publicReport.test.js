@@ -47,9 +47,10 @@ describe('public report representation', () => {
             _id: 'report-1',
             status: 'responding',
             respondingAgencies: ['MDRRMO'],
-            casualties: { injured: 2, fatalities: 0, missing: 0 },
+            casualties: { injured: 2, fatalities: null, missing: null, recordedAt: null },
             isOwnedByCurrentUser: false,
         }));
+        expect(result).not.toHaveProperty('possibleFatalitiesObserved');
         expect(result.municipality).toEqual({ name: 'Cajidiocan', code: 'CAJ' });
         expect(result.physicalMunicipalityName).toBe('Cajidiocan');
         expect(result).not.toHaveProperty('reporter');

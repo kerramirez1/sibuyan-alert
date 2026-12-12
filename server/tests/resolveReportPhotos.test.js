@@ -103,7 +103,11 @@ const noExistingPhoto = () => {
 
 const baseReq = () => ({
     params: { id: '507f1f77bcf86cd799439011' },
-    body: { resolutionNotes: 'Debris cleared' },
+    body: {
+        resolutionNotes: 'Debris cleared',
+        'casualties[injured]': '0',
+        'casualties[fatalities]': '0',
+    },
     user: { _id: 'user1', role: 'responder', agency: 'MDRRMO', assignedMunicipality: 'Cajidiocan' },
     app: { get: jest.fn().mockReturnValue({ emit: jest.fn() }) },
 });
@@ -125,7 +129,12 @@ describe('resolveReport with resolution photos (multipart)', () => {
         findReport(report);
         const file = makeTempFile();
         req.files = [file];
-        req.body = { resolutionNotes: 'Debris cleared', photoIds: ['photo-1'] };
+        req.body = {
+            resolutionNotes: 'Debris cleared',
+            photoIds: ['photo-1'],
+            'casualties[injured]': '0',
+            'casualties[fatalities]': '0',
+        };
 
         await resolveReport(req, res);
 
@@ -153,7 +162,12 @@ describe('resolveReport with resolution photos (multipart)', () => {
         findReport(report);
         const file = makeTempFile();
         req.files = [file];
-        req.body = { resolutionNotes: 'Debris cleared', photoIds: ['photo-1'] };
+        req.body = {
+            resolutionNotes: 'Debris cleared',
+            photoIds: ['photo-1'],
+            'casualties[injured]': '0',
+            'casualties[fatalities]': '0',
+        };
         getGridFsBucket.mockReturnValue({
             find: () => ({ limit: () => ({ toArray: async () => [{ _id: 'already-there' }] }) }),
         });
@@ -172,7 +186,12 @@ describe('resolveReport with resolution photos (multipart)', () => {
         findReport(report);
         const file = makeTempFile();
         req.files = [file];
-        req.body = { resolutionNotes: 'Debris cleared', photoIds: ['photo-1'] };
+        req.body = {
+            resolutionNotes: 'Debris cleared',
+            photoIds: ['photo-1'],
+            'casualties[injured]': '0',
+            'casualties[fatalities]': '0',
+        };
         uploadFilesToGridFS.mockRejectedValueOnce(new Error('GridFS unavailable'));
 
         await resolveReport(req, res);
@@ -191,7 +210,12 @@ describe('resolveReport with resolution photos (multipart)', () => {
         findReport(report);
         const file = makeTempFile();
         req.files = [file];
-        req.body = { resolutionNotes: 'Debris cleared', photoIds: ['photo-1'] };
+        req.body = {
+            resolutionNotes: 'Debris cleared',
+            photoIds: ['photo-1'],
+            'casualties[injured]': '0',
+            'casualties[fatalities]': '0',
+        };
         req.user = { _id: 'intruder', role: 'responder', agency: 'MDRRMO', assignedMunicipality: 'Cajidiocan' };
 
         await resolveReport(req, res);
@@ -207,7 +231,12 @@ describe('resolveReport with resolution photos (multipart)', () => {
         Report.findById().populate.mockResolvedValue(null);
         const file = makeTempFile();
         req.files = [file];
-        req.body = { resolutionNotes: 'Debris cleared', photoIds: ['photo-1'] };
+        req.body = {
+            resolutionNotes: 'Debris cleared',
+            photoIds: ['photo-1'],
+            'casualties[injured]': '0',
+            'casualties[fatalities]': '0',
+        };
 
         await resolveReport(req, res);
 
@@ -220,7 +249,12 @@ describe('resolveReport with resolution photos (multipart)', () => {
         findReport(report);
         const file = makeTempFile();
         req.files = [file];
-        req.body = { resolutionNotes: 'Debris cleared', photoIds: ['photo-1'] };
+        req.body = {
+            resolutionNotes: 'Debris cleared',
+            photoIds: ['photo-1'],
+            'casualties[injured]': '0',
+            'casualties[fatalities]': '0',
+        };
 
         await resolveReport(req, res);
 
@@ -317,7 +351,11 @@ describe('validateResolveReportWithFiles (validation failure after multer)', () 
         const file = makeTempFile();
         const req = {
             params: { id: '507f1f77bcf86cd799439011' },
-            body: { resolutionNotes: 'Debris cleared' },
+            body: {
+                resolutionNotes: 'Debris cleared',
+                'casualties[injured]': '0',
+                'casualties[fatalities]': '0',
+            },
             files: [file],
         };
 

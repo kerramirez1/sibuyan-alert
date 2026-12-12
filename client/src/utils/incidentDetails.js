@@ -11,6 +11,18 @@ export const formatIncidentLabel = (value, fallback = 'Incident', report = null)
     return getIncidentTypeLabel(value, fallback);
 };
 
+export const POSSIBLE_FATALITIES_WARNING_TEXT = 'Possible fatalities reported — confirm on scene.';
+
+/**
+ * True only when the report carries official responder-recorded casualties
+ * recorded at resolution. Public payloads carry `recordedAt`; operational
+ * payloads carry both `recordedAt` and `recordedBy`.
+ */
+export const hasOfficialCasualties = (report) => Boolean(
+    report?.status === 'resolved'
+    && (report?.casualties?.recordedAt || report?.casualties?.recordedBy)
+);
+
 /**
  * Normalizes a single casualty metric value.
  * - Non-negative finite number (or string representation of integer): returns integer >= 0.

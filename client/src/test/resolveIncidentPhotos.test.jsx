@@ -87,9 +87,15 @@ beforeEach(() => {
     resolveReportMock.mockResolvedValue(resolvedResponse([]));
 });
 
+const fillOfficialCasualties = ({ injured = '0', fatalities = '0' } = {}) => {
+    fireEvent.change(screen.getByLabelText(/injured/i), { target: { value: injured } });
+    fireEvent.change(screen.getByLabelText(/fatalities/i), { target: { value: fatalities } });
+};
+
 describe('Resolve incident dialog — resolution photos (separate identity)', () => {
-    test('sends one multipart PUT with notes, photos, and stable photoIds', async () => {
+    test('sends one multipart PUT with notes, official casualties, photos, and stable photoIds', async () => {
         openDialog(baseReport());
+        fillOfficialCasualties({ injured: '1', fatalities: '0' });
         await selectPhotos(2);
         await waitFor(() => expect(screen.getAllByAltText('Resolution photo preview')).toHaveLength(2));
 
@@ -102,6 +108,8 @@ describe('Resolve incident dialog — resolution photos (separate identity)', ()
         expect(reportId).toBe('report-1');
         expect(payload).toBeInstanceOf(FormData);
         expect(payload.get('resolutionNotes')).toBe('');
+        expect(payload.get('casualties[injured]')).toBe('1');
+        expect(payload.get('casualties[fatalities]')).toBe('0');
         expect(payload.getAll('resolutionPhotos')).toHaveLength(2);
         const photoIds = payload.getAll('photoIds');
         expect(photoIds).toHaveLength(2);
@@ -123,6 +131,7 @@ describe('Resolve incident dialog — resolution photos (separate identity)', ()
 
     test('resolves with a plain JSON body when no photos are selected', async () => {
         openDialog(baseReport());
+        fillOfficialCasualties({ injured: '0', fatalities: '0' });
 
         fireEvent.click(screen.getByRole('button', { name: /confirm resolved/i }));
 
@@ -130,7 +139,10 @@ describe('Resolve incident dialog — resolution photos (separate identity)', ()
         const [, payload] = resolveReportMock.mock.calls[0];
         // Plain JSON body — no multipart when there is nothing to upload.
         expect(payload).not.toBeInstanceOf(FormData);
-        expect(payload).toEqual({ resolutionNotes: '' });
+        expect(payload).toEqual({
+            resolutionNotes: '',
+            casualties: { injured: 0, fatalities: 0 },
+        });
         expect(patchReportMock).toHaveBeenCalledWith(
             'report-1',
             expect.objectContaining({ status: 'resolved', resolutionNotes: '', resolutionImages: [] })
@@ -139,6 +151,7 @@ describe('Resolve incident dialog — resolution photos (separate identity)', ()
 
     test('a failed resolve keeps the dialog open with photos still selected', async () => {
         openDialog(baseReport());
+        fillOfficialCasualties({ injured: '0', fatalities: '0' });
         await selectPhotos(1);
         await waitFor(() => expect(screen.getAllByAltText('Resolution photo preview')).toHaveLength(1));
 
@@ -193,6 +206,7 @@ describe('Resolve incident dialog — resolution photos (separate identity)', ()
 
     test('a photo can be removed before confirming', async () => {
         openDialog(baseReport());
+        fillOfficialCasualties({ injured: '0', fatalities: '0' });
         await selectPhotos(2);
         await waitFor(() => expect(screen.getAllByAltText('Resolution photo preview')).toHaveLength(2));
 

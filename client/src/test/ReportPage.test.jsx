@@ -595,24 +595,38 @@ describe('ReportPage workflow', () => {
         expect(payload.get('casualties[injured]')).toBeNull();
         expect(payload.get('casualties[fatalities]')).toBeNull();
         expect(payload.get('casualties[missing]')).toBeNull();
+        expect(payload.get('possibleFatalitiesObserved')).toBe('false');
         expect(await screen.findByText('My reports destination')).toBeInTheDocument();
     });
 
-    test('updates casualties fields and handles non-zero inputs cleanly', async () => {
+    test('Step 3 keeps Injured + Possible fatalities toggle, removes Fatalities/Missing inputs, and submits toggle state', async () => {
         renderPage();
         await advanceWizardTo(3);
 
         const injuredInput = screen.getByLabelText(/^injured$/i);
-        const fatalitiesInput = screen.getByLabelText(/^fatalities$/i);
-        const missingInput = screen.getByLabelText(/^missing$/i);
+        const possibleFatalitiesToggle = screen.getByRole('switch', { name: /possible fatalities at the scene/i });
+
+        expect(screen.queryByLabelText(/^fatalities$/i)).not.toBeInTheDocument();
+        expect(screen.queryByLabelText(/^missing$/i)).not.toBeInTheDocument();
+        expect(possibleFatalitiesToggle).not.toBeChecked();
 
         fireEvent.change(injuredInput, { target: { value: '3' } });
-        fireEvent.change(fatalitiesInput, { target: { value: '1' } });
-        fireEvent.change(missingInput, { target: { value: '0' } });
+        fireEvent.click(possibleFatalitiesToggle);
 
         expect(injuredInput).toHaveValue(3);
-        expect(fatalitiesInput).toHaveValue(1);
-        expect(missingInput).toHaveValue(0);
+        expect(possibleFatalitiesToggle).toBeChecked();
+
+        fireEvent.click(screen.getByRole('button', { name: /^continue$/i }));
+        await screen.findByText('Step 4 of 4');
+        await awaitSubmitArmed();
+        fireEvent.click(screen.getByRole('button', { name: /submit report/i }));
+
+        await waitFor(() => expect(createReportMock).toHaveBeenCalledTimes(1));
+        const payload = createReportMock.mock.calls[0][0];
+        expect(payload.get('casualties[injured]')).toBe('3');
+        expect(payload.get('possibleFatalitiesObserved')).toBe('true');
+        expect(payload.get('casualties[fatalities]')).toBeNull();
+        expect(payload.get('casualties[missing]')).toBeNull();
     });
 
     describe('Evidence Photos & Camera Capture MVP', () => {

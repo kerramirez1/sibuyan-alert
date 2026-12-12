@@ -234,12 +234,18 @@ describe('MapIncidentDetails Component in Map Dashboard', () => {
         expect(screen.getByText('No evidence attached.')).toBeInTheDocument();
     });
 
-    test('6. Renders clear zero values in 3-column casualties grid without placeholder text', () => {
-        const noCasualtiesReport = {
+    test('6. Renders explicit zero official casualties in 3-column grid after resolution without placeholder text', () => {
+        const resolvedZeroReport = {
             ...sampleReport,
-            casualties: { injured: 0, fatalities: 0, missing: 0 },
+            status: 'resolved',
+            casualties: {
+                injured: 0,
+                fatalities: 0,
+                missing: 0,
+                recordedAt: '2026-08-20T09:00:00.000Z',
+            },
         };
-        renderDetails({ report: noCasualtiesReport, viewerRole: 'guest' });
+        renderDetails({ report: resolvedZeroReport, viewerRole: 'guest' });
 
         const zeros = screen.getAllByText('0');
         expect(zeros.length).toBe(3); // Injured, Fatalities, Missing
@@ -258,10 +264,16 @@ describe('MapIncidentDetails Component in Map Dashboard', () => {
         expect(screen.getByRole('button', { name: /retry/i })).toBeInTheDocument();
     });
 
-    test('8. Renders populated casualties in 3-column grid', () => {
+    test('8. Renders populated official casualties in 3-column grid after resolution', () => {
         const fullImpactReport = {
             ...sampleReport,
-            casualties: { injured: 3, fatalities: 1, missing: 2 },
+            status: 'resolved',
+            casualties: {
+                injured: 3,
+                fatalities: 1,
+                missing: 2,
+                recordedAt: '2026-08-20T09:00:00.000Z',
+            },
         };
         renderDetails({ report: fullImpactReport, viewerRole: 'guest' });
 
@@ -310,10 +322,16 @@ describe('MapIncidentDetails Component in Map Dashboard', () => {
         expect(screen.getByText('Critical incident indicators')).toBeInTheDocument();
     });
 
-    test('11. Hides safety indicators when only casualties exist, keeping casualty counts single source of truth', () => {
+    test('11. Hides safety indicators when only casualties exist, keeping official casualty counts single source of truth', () => {
         const casualtiesOnlyReport = {
             ...sampleReport,
-            casualties: { injured: 4, fatalities: 2, missing: 1 },
+            status: 'resolved',
+            casualties: {
+                injured: 4,
+                fatalities: 2,
+                missing: 1,
+                recordedAt: '2026-08-20T09:00:00.000Z',
+            },
         };
         renderDetails({ report: casualtiesOnlyReport, viewerRole: 'guest' });
 
@@ -324,7 +342,7 @@ describe('MapIncidentDetails Component in Map Dashboard', () => {
         expect(screen.queryByText(/2 fatalities/i)).not.toBeInTheDocument();
         expect(screen.queryByText(/1 missing/i)).not.toBeInTheDocument();
 
-        // Casualty counts render exactly once in the dedicated section
+        // Official casualty counts render exactly once in the dedicated section
         expect(screen.getByText('Injured')).toBeInTheDocument();
         expect(screen.getByText('4')).toBeInTheDocument();
         expect(screen.getByText('Fatalities')).toBeInTheDocument();
@@ -479,18 +497,19 @@ describe('MapIncidentDetails Component in Map Dashboard', () => {
     });
 
     describe('15. Casualty Semantics and Separation of Verification Status', () => {
-        test('pending report with { injured: 0, fatalities: 2, missing: 4 } renders exact numbers (screenshot scenario)', () => {
-        const pendingScreenshotReport = {
-            ...sampleReport,
-            status: 'pending',
-            casualties: {
-                injured: 0,
-                fatalities: 2,
-                missing: 4,
-            },
-        };
+        test('staff pre-resolution view shows possible-fatalities warning without fatality or missing numbers', () => {
+            const pendingFlaggedReport = {
+                ...sampleReport,
+                status: 'pending',
+                possibleFatalitiesObserved: true,
+                casualties: {
+                    injured: 0,
+                    fatalities: null,
+                    missing: null,
+                },
+            };
 
-            renderDetails({ report: pendingScreenshotReport, viewerRole: 'municipal_admin' });
+            renderDetails({ report: pendingFlaggedReport, viewerRole: 'municipal_admin' });
 
             // Header contains top-level review status note
             expect(screen.getByText('Awaiting verification')).toBeInTheDocument();
@@ -500,43 +519,56 @@ describe('MapIncidentDetails Component in Map Dashboard', () => {
             expect(screen.getByText('0')).toBeInTheDocument();
             expect(screen.queryByText('Pending verification')).not.toBeInTheDocument();
 
-            // Fatalities and Missing display exact counts
-            expect(screen.getByText('Fatalities')).toBeInTheDocument();
-            expect(screen.getByText('2')).toBeInTheDocument();
-
-            expect(screen.getByText('Missing')).toBeInTheDocument();
-            expect(screen.getByText('4')).toBeInTheDocument();
-
-            // Colour follows the figure: the real casualties keep the severity
-            // ramp, and the empty metric drops to the muted grey so it cannot
-            // read as loudly as the fatality beside it.
-            const valueCellOf = (label) => screen.getByText(label).nextElementSibling;
-            expect(valueCellOf('Injured')).toHaveTextContent('0');
-            expect(valueCellOf('Injured').className).toContain('text-slate-500');
-            expect(valueCellOf('Fatalities').className).toContain('text-red-700');
-            expect(valueCellOf('Missing').className).toContain('text-orange-700');
+            // Staff warning shown; no fatality or missing numbers pre-resolution
+            expect(screen.getByRole('alert')).toHaveTextContent(/Possible fatalities reported — confirm on scene/i);
+            expect(screen.queryByText('Fatalities')).not.toBeInTheDocument();
+            expect(screen.queryByText('Missing')).not.toBeInTheDocument();
         });
 
-        test('pending report with all zeros preserves 0s without replacing with status string', () => {
-            const pendingZeroReport = {
+        test('public pre-resolution view hides possible-fatalities warning and shows neither fatality nor missing numbers', () => {
+            const publicFlaggedReport = {
                 ...sampleReport,
-                status: 'pending',
+                status: 'verified',
+                possibleFatalitiesObserved: true,
                 casualties: {
-                    injured: 0,
-                    fatalities: 0,
-                    missing: 0,
+                    injured: 2,
+                    fatalities: null,
+                    missing: null,
                 },
             };
 
-            renderDetails({ report: pendingZeroReport, viewerRole: 'responder' });
+            renderDetails({ report: publicFlaggedReport, viewerRole: 'guest' });
 
-            expect(screen.getByText('Awaiting verification')).toBeInTheDocument();
-            const zeroMetrics = screen.getAllByText('0');
-            expect(zeroMetrics.length).toBe(3); // Injured, Fatalities, Missing
-            expect(screen.queryByText('Pending verification')).not.toBeInTheDocument();
+            expect(screen.getByText('Injured')).toBeInTheDocument();
+            expect(screen.getByText('2')).toBeInTheDocument();
+            expect(screen.queryByText('Fatalities')).not.toBeInTheDocument();
+            expect(screen.queryByText('Missing')).not.toBeInTheDocument();
+            expect(screen.queryByText(/Possible fatalities reported/i)).not.toBeInTheDocument();
         });
 
-        test('missing or null casualty fields print 0 in the numeral scale', () => {
+        test('post-resolution official view shows explicit 0 fatalities even when possibleFatalitiesObserved was true', () => {
+            const resolvedOfficialReport = {
+                ...sampleReport,
+                status: 'resolved',
+                possibleFatalitiesObserved: true,
+                casualties: {
+                    injured: 1,
+                    fatalities: 0,
+                    missing: null,
+                    recordedAt: '2026-08-20T09:00:00.000Z',
+                },
+            };
+
+            renderDetails({ report: resolvedOfficialReport, viewerRole: 'responder' });
+
+            const valueCellOf = (label) => screen.getByText(label).nextElementSibling;
+            expect(valueCellOf('Injured')).toHaveTextContent('1');
+            expect(valueCellOf('Fatalities')).toHaveTextContent('0');
+            expect(valueCellOf('Missing')).toHaveTextContent('—');
+            expect(screen.queryByText(/Possible fatalities reported/i)).not.toBeInTheDocument();
+        });
+
+        test('missing or null casualty fields display unknown dash instead of collapsing to 0', () => {
             const nullCasualtiesReport = {
                 ...sampleReport,
                 status: 'pending',
@@ -550,19 +582,13 @@ describe('MapIncidentDetails Component in Map Dashboard', () => {
             renderDetails({ report: nullCasualtiesReport, viewerRole: 'guest' });
 
             expect(screen.getByText('Awaiting verification')).toBeInTheDocument();
-            const zeroMetrics = screen.getAllByText('0');
-            expect(zeroMetrics.length).toBe(3);
-            // The same face and size a recorded count gets: the card is a row of
-            // numbers, and an unrecorded figure no longer drops to the small-type
-            // written fallback that made one cell read as a caption.
-            zeroMetrics.forEach((metric) => {
-                expect(metric.className).toContain('text-[22px]');
-                expect(metric.className).toContain('tabular-nums');
-            });
-            expect(screen.queryByText('Not recorded')).not.toBeInTheDocument();
+            const unknownMetric = screen.getByText('—');
+            expect(unknownMetric.className).toContain('text-[22px]');
+            expect(unknownMetric.className).toContain('tabular-nums');
+            expect(screen.getByText(/No casualty information recorded/i)).toBeInTheDocument();
         });
 
-        test('invalid non-numeric casualty values also print 0', () => {
+        test('invalid non-numeric casualty values also display unknown dash', () => {
             const invalidCasualtiesReport = {
                 ...sampleReport,
                 status: 'verified',
@@ -576,12 +602,9 @@ describe('MapIncidentDetails Component in Map Dashboard', () => {
             renderDetails({ report: invalidCasualtiesReport, viewerRole: 'guest' });
 
             expect(screen.queryByText('Awaiting verification')).not.toBeInTheDocument();
-            const zeroMetrics = screen.getAllByText('0');
-            expect(zeroMetrics.length).toBe(3);
-            zeroMetrics.forEach((metric) => {
-                expect(metric.className).toContain('text-[22px]');
-                expect(metric.className).toContain('tabular-nums');
-            });
+            const unknownMetric = screen.getByText('—');
+            expect(unknownMetric.className).toContain('text-[22px]');
+            expect(unknownMetric.className).toContain('tabular-nums');
         });
     });
 

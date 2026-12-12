@@ -1,5 +1,5 @@
 import { normalizeSpreadsheetValue } from './csvExport';
-import { formatCasualtyMetric } from './incidentDetails';
+import { formatCasualtyMetric, hasOfficialCasualties } from './incidentDetails';
 import { getReportIncidentTypeLabel } from '../config/incidentTypes';
 import { INCIDENT_CATEGORIES } from '../components/report/reportConfig';
 
@@ -234,11 +234,12 @@ export const buildAnalyticsWorkbook = (ExcelJS, {
             barangay: report?.barangay || 'Unknown',
             address: report?.address || 'Unknown',
             coordinates: formatCoordinates(report),
-            // formatCasualtyMetric keeps "not recorded" distinct from 0 in the
-            // export, matching the UI rather than silently coercing to a number.
-            injured: formatCasualtyMetric(report?.casualties?.injured),
-            fatalities: formatCasualtyMetric(report?.casualties?.fatalities),
-            missing: formatCasualtyMetric(report?.casualties?.missing),
+            // Casualty columns export official responder-recorded counts only.
+            // Reporter injured, legacy counts, and the possible-fatalities flag
+            // never enter official analytics exports.
+            injured: hasOfficialCasualties(report) ? formatCasualtyMetric(report?.casualties?.injured) : 'Not recorded',
+            fatalities: hasOfficialCasualties(report) ? formatCasualtyMetric(report?.casualties?.fatalities) : 'Not recorded',
+            missing: hasOfficialCasualties(report) ? formatCasualtyMetric(report?.casualties?.missing) : 'Not recorded',
             verifiedAt: toDateCell(report?.verifiedAt),
             resolvedAt: toDateCell(report?.resolvedAt),
             resolutionNotes: report?.resolutionNotes || '',

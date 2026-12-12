@@ -4,9 +4,34 @@ import { adminAPI, reportsAPI } from '../services/api';
 import { getIncidentCapabilities, isUnverifiedReport } from '../components/adminReports/incidentReportConfig';
 
 const closedReview = { open: false, report: null, status: '', rejectionReason: '' };
-const closedResolve = { open: false, report: null, resolutionNotes: '', resolutionPhotos: [], isFalseInformation: false };
+const closedResolve = {
+    open: false,
+    report: null,
+    resolutionNotes: '',
+    resolutionPhotos: [],
+    isFalseInformation: false,
+    casualties: { injured: '', fatalities: '', missing: '' },
+};
 const closedTransfer = { open: false, report: null, targetMunicipalityId: '', reason: '' };
 const closedDisapproveTransfer = { open: false, report: null, reason: '' };
+
+const parseRequiredWholeNumber = (raw) => {
+    if (raw === undefined || raw === null) return null;
+    const text = typeof raw === 'number' ? String(raw) : String(raw).trim();
+    if (text === '' || !/^\d+$/.test(text)) return null;
+    const value = Number(text);
+    return Number.isSafeInteger(value) && value >= 0 ? value : null;
+};
+
+const parseOptionalWholeNumber = (raw) => {
+    if (raw === undefined || raw === null) return { ok: true, value: null };
+    const text = typeof raw === 'number' ? String(raw) : String(raw).trim();
+    if (text === '') return { ok: true, value: null };
+    if (!/^\d+$/.test(text)) return { ok: false, value: null };
+    const value = Number(text);
+    if (!Number.isSafeInteger(value) || value < 0) return { ok: false, value: null };
+    return { ok: true, value };
+};
 
 const getApiError = (error, fallback) => error?.response?.data?.message || fallback;
 
@@ -141,11 +166,18 @@ const useIncidentActions = ({
             toast.error('Only an assigned responder can resolve this incident.');
             return;
         }
-        setResolveDialog({ open: true, report, resolutionNotes: '', resolutionPhotos: [], isFalseInformation: false });
+        setResolveDialog({
+            open: true,
+            report,
+            resolutionNotes: '',
+            resolutionPhotos: [],
+            isFalseInformation: false,
+            casualties: { injured: '', fatalities: '', missing: '' },
+        });
     }, [user]);
 
     const confirmResolve = useCallback(async () => {
-        const { report, resolutionNotes, resolutionPhotos, isFalseInformation } = resolveDialog;
+        const { report, resolutionNotes, resolutionPhotos, isFalseInformation, casualties } = resolveDialog;
         if (!report || !report?._id || !getIncidentCapabilities(user, report).canResolve) return;
 
         // A false-information closure must say why — the notes are the
@@ -153,6 +185,22 @@ const useIncidentActions = ({
         // this too; blocking here just saves the round trip.
         if (isFalseInformation && !(typeof resolutionNotes === 'string' && resolutionNotes.trim())) {
             toast.error('Resolution notes are required when a report is closed as false information.');
+            return;
+        }
+
+        const injuredCount = parseRequiredWholeNumber(casualties?.injured);
+        if (injuredCount === null) {
+            toast.error('Official injured count is required to resolve an incident (enter 0 if none).');
+            return;
+        }
+        const fatalitiesCount = parseRequiredWholeNumber(casualties?.fatalities);
+        if (fatalitiesCount === null) {
+            toast.error('Official fatalities count is required to resolve an incident (enter 0 if none).');
+            return;
+        }
+        const missingResult = parseOptionalWholeNumber(casualties?.missing);
+        if (!missingResult.ok) {
+            toast.error('Official missing count must be a non-negative whole number.');
             return;
         }
 
@@ -172,6 +220,11 @@ const useIncidentActions = ({
                 // Multipart fields are strings; the server reads only
                 // 'true' as checked, so send the flag explicitly either way.
                 formData.append('isFalseInformation', isFalseInformation ? 'true' : 'false');
+                formData.append('casualties[injured]', String(injuredCount));
+                formData.append('casualties[fatalities]', String(fatalitiesCount));
+                if (missingResult.value !== null) {
+                    formData.append('casualties[missing]', String(missingResult.value));
+                }
                 for (const photo of photos) {
                     formData.append('resolutionPhotos', photo.file, photo.file?.name || 'resolution-photo.jpg');
                     formData.append('photoIds', photo.id);
@@ -183,9 +236,21 @@ const useIncidentActions = ({
                 const formData = new FormData();
                 formData.append('resolutionNotes', resolutionNotes || '');
                 formData.append('isFalseInformation', 'true');
+                formData.append('casualties[injured]', String(injuredCount));
+                formData.append('casualties[fatalities]', String(fatalitiesCount));
+                if (missingResult.value !== null) {
+                    formData.append('casualties[missing]', String(missingResult.value));
+                }
                 payload = formData;
             } else {
-                payload = { resolutionNotes };
+                payload = {
+                    resolutionNotes,
+                    casualties: {
+                        injured: injuredCount,
+                        fatalities: fatalitiesCount,
+                        ...(missingResult.value !== null ? { missing: missingResult.value } : {}),
+                    },
+                };
             }
 
             const response = await adminAPI.resolveReport(report?._id, payload);
@@ -195,17 +260,36 @@ const useIncidentActions = ({
             // omitted and the refreshReports fallback below covers it.
             const resolutionImages = Array.isArray(serverData.resolutionImages) ? serverData.resolutionImages : null;
             const imagesPatch = resolutionImages ? { resolutionImages } : {};
+            const resolvedAtFallback = serverData.resolvedAt || new Date().toISOString();
+            const officialCasualtiesPatch = serverData.casualties && serverData.casualties.recordedAt
+                ? serverData.casualties
+                : {
+                    injured: injuredCount,
+                    fatalities: fatalitiesCount,
+                    missing: missingResult.value,
+                    recordedBy: user?._id || user?.id || null,
+                    recordedAt: resolvedAtFallback,
+                };
             patchReport(report?._id, {
                 ...serverData,
                 status: 'resolved',
                 resolutionNotes,
+                casualties: officialCasualtiesPatch,
                 isFalseInformation: Boolean(isFalseInformation),
                 ...imagesPatch,
             });
             toast.success(response.data?.message || 'Incident resolved');
             setResolveDialog(closedResolve);
             if (onIncidentResolved) {
-                onIncidentResolved({ ...report, ...serverData, status: 'resolved', resolutionNotes, isFalseInformation: Boolean(isFalseInformation), ...imagesPatch });
+                onIncidentResolved({
+                    ...report,
+                    ...serverData,
+                    status: 'resolved',
+                    resolutionNotes,
+                    casualties: officialCasualtiesPatch,
+                    isFalseInformation: Boolean(isFalseInformation),
+                    ...imagesPatch,
+                });
             } else {
                 await refreshReports({ silent: true });
             }

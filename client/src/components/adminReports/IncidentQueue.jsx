@@ -27,7 +27,7 @@ import {
 } from './incidentReportConfig';
 import useNow from '../../hooks/useNow';
 import { getReportUpdateMeta } from '../../utils/notificationNavigation';
-import { getTransferOrigin } from '../../utils/incidentDetails';
+import { getTransferOrigin, hasOfficialCasualties } from '../../utils/incidentDetails';
 import { normalizeMunicipalityKey } from '../../utils/safeCollection';
 import { getReportIncidentTypeLabel } from '../../config/incidentTypes';
 import { INCIDENT_CATEGORIES } from '../report/reportConfig';
@@ -277,13 +277,19 @@ export const IncidentSeverityIndicator = ({ severity }) => {
 export const VerificationBadges = ({ report }) => {
     const showUnverified = report?.status === 'pending';
     const showPreVerification = respondedBeforeVerification(report);
-    if (!showUnverified && !showPreVerification) return null;
+    const showPossibleFatalities = !hasOfficialCasualties(report) && report?.possibleFatalitiesObserved === true;
+    if (!showUnverified && !showPreVerification && !showPossibleFatalities) return null;
 
     const chipClassName = 'inline-flex shrink-0 items-center rounded border border-gray-300 px-1.5 py-0.5 text-[11px] font-medium text-gray-600 dark:border-gray-600 dark:text-gray-300';
     return (
         <>
             {showUnverified && <span className={chipClassName}>Unverified</span>}
             {showPreVerification && <span className={chipClassName}>Responded before verification</span>}
+            {showPossibleFatalities && (
+                <span className="inline-flex shrink-0 items-center rounded border border-red-300 bg-red-50 px-1.5 py-0.5 text-[11px] font-semibold text-red-800 dark:border-red-500/40 dark:bg-red-950/40 dark:text-red-200">
+                    Possible fatalities — confirm on scene
+                </span>
+            )}
         </>
     );
 };

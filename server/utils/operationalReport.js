@@ -23,6 +23,14 @@ const pickPerson = (person, { includeEmail = false } = {}) => {
     };
 };
 
+const pickRecordedBy = (person) => {
+    if (!person) return null;
+    const picked = pickPerson(person);
+    if (picked) return picked;
+    const id = getEntityId(person);
+    return id ? { id } : null;
+};
+
 const pickResponder = (entry) => {
     const value = toPlainObject(entry);
     return {
@@ -150,7 +158,10 @@ const buildCore = (source, includeVideo) => ({
         injured: toSerializableCount(source.casualties?.injured),
         fatalities: toSerializableCount(source.casualties?.fatalities),
         missing: toSerializableCount(source.casualties?.missing),
+        recordedBy: pickRecordedBy(source.casualties?.recordedBy),
+        recordedAt: source.casualties?.recordedAt || null,
     },
+    possibleFatalitiesObserved: Boolean(source.possibleFatalitiesObserved),
     verifiedAt: source.verifiedAt,
     respondedAt: source.respondedAt,
     resolvedAt: source.resolvedAt,

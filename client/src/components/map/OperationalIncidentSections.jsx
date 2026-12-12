@@ -16,16 +16,16 @@ import ProtectedEvidenceGallery from '../report/ProtectedEvidenceGallery';
 import Button from '../ui/Button';
 import { isVerifiedReportReporter } from '../../utils/reporterVerification';
 import VerifiedReporterBadge from '../ui/VerifiedReporterBadge';
+import {
+    formatCasualtyMetric,
+    hasOfficialCasualties,
+    POSSIBLE_FATALITIES_WARNING_TEXT,
+} from '../../utils/incidentDetails';
 
 const formatRelativeTime = (value) => {
     if (!value) return '';
     const date = new Date(value);
     return Number.isNaN(date.getTime()) ? '' : formatDistanceToNow(date, { addSuffix: true });
-};
-
-const toPositiveNumber = (value) => {
-    const number = Number(value);
-    return Number.isFinite(number) && number > 0 ? number : 0;
 };
 
 const Detail = ({ label, value }) => (
@@ -72,13 +72,28 @@ const OperationalIncidentSections = ({ report = {}, onRetryEvidence }) => {
     const coordinatesAvailable = Number.isFinite(Number(safeReport.coordinates?.lat))
         && Number.isFinite(Number(safeReport.coordinates?.lng));
 
-    const impactDetails = [
-        { label: 'Injured', value: toPositiveNumber(casualties.injured), unit: 'injured' },
-        { label: 'Fatalities', value: toPositiveNumber(casualties.fatalities), unit: 'fatalities' },
-        { label: 'Missing', value: toPositiveNumber(casualties.missing), unit: 'missing' },
-    ].filter((detail) => detail.value > 0);
-    const impactSummary = impactDetails.length
-        ? impactDetails.map((detail) => `${detail.value} ${detail.unit}`).join(' · ')
+    const officialCasualties = hasOfficialCasualties(safeReport);
+    const showPossibleFatalitiesWarning = !officialCasualties && safeReport.possibleFatalitiesObserved === true;
+    const injuredMetric = formatCasualtyMetric(casualties.injured);
+    const fatalitiesMetric = formatCasualtyMetric(casualties.fatalities);
+    const missingMetric = formatCasualtyMetric(casualties.missing);
+
+    const impactDetails = officialCasualties
+        ? [
+            ...(typeof injuredMetric === 'number' ? [{ label: 'Injured', value: injuredMetric, unit: 'injured' }] : []),
+            ...(typeof fatalitiesMetric === 'number' ? [{ label: 'Fatalities', value: fatalitiesMetric, unit: 'fatalities' }] : []),
+            ...(typeof missingMetric === 'number' ? [{ label: 'Missing', value: missingMetric, unit: 'missing' }] : []),
+        ]
+        : (typeof injuredMetric === 'number'
+            ? [{ label: 'Injured (reported)', value: injuredMetric, unit: 'injured' }]
+            : []);
+
+    const summaryParts = impactDetails.map((detail) => `${detail.value} ${detail.unit}`);
+    if (showPossibleFatalitiesWarning) {
+        summaryParts.push('Possible fatalities reported — confirm on scene');
+    }
+    const impactSummary = summaryParts.length
+        ? summaryParts.join(' · ')
         : 'No casualties recorded';
     const responseSummary = responders.length
         ? `${responders.length} response unit${responders.length === 1 ? '' : 's'} recorded`
@@ -105,10 +120,18 @@ const OperationalIncidentSections = ({ report = {}, onRetryEvidence }) => {
             <DisclosureSection
                 id="casualty-details-heading"
                 icon={HiOutlineShieldCheck}
-                title="Casualties"
+                title={officialCasualties ? 'Casualties (Official)' : 'Casualties'}
                 summary={impactSummary}
-                defaultOpen={impactDetails.length > 0}
+                defaultOpen={impactDetails.length > 0 || showPossibleFatalitiesWarning}
             >
+                {showPossibleFatalitiesWarning && (
+                    <p
+                        role="alert"
+                        className="mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-900"
+                    >
+                        {POSSIBLE_FATALITIES_WARNING_TEXT}
+                    </p>
+                )}
                 {impactDetails.length ? (
                     <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                         {impactDetails.map((detail) => (
@@ -119,9 +142,9 @@ const OperationalIncidentSections = ({ report = {}, onRetryEvidence }) => {
                             />
                         ))}
                     </dl>
-                ) : (
+                ) : !showPossibleFatalitiesWarning ? (
                     <p className="text-sm leading-6 text-gray-600">No casualties were recorded for this incident.</p>
-                )}
+                ) : null}
             </DisclosureSection>
 
             <DisclosureSection

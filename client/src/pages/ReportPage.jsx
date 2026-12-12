@@ -77,12 +77,14 @@ const DEFAULT_REPORT_FORM = {
     incidentTime: '',
     severity: 'moderate',
     // Empty means "not recorded" and is deliberately distinct from 0, which
-    // the user enters only when they know there were none.
+    // the user enters only when they know there were none. Reporters only
+    // report injured counts and an early-warning possible-fatalities toggle;
+    // official fatalities and missing counts are recorded by responders at
+    // resolution.
     casualties: {
         injured: '',
-        fatalities: '',
-        missing: '',
     },
+    possibleFatalitiesObserved: false,
 };
 
 // The guided report flow: exactly one step is visible at a time. headingId
@@ -405,8 +407,13 @@ const ReportPage = () => {
     };
 
     const handleChange = (e) => {
-        const { name, value } = e?.target ?? {};
+        const { name, value, type, checked } = e?.target ?? {};
         if (typeof name !== 'string' || !name) return;
+        if (type === 'checkbox') {
+            setFormData(prev => ({ ...prev, [name]: Boolean(checked) }));
+            if (errors[name]) setErrors(prev => ({ ...prev, [name]: '' }));
+            return;
+        }
         if (name.includes('.')) {
             const parts = name.split('.');
             if (parts.length !== 2) return;
@@ -947,8 +954,7 @@ const ReportPage = () => {
             incidentTime: toUtcIncidentTime(formData.incidentTime),
             severity: formData.severity,
             'casualties[injured]': formData.casualties.injured,
-            'casualties[fatalities]': formData.casualties.fatalities,
-            'casualties[missing]': formData.casualties.missing,
+            possibleFatalitiesObserved: formData.possibleFatalitiesObserved ? 'true' : 'false',
         };
 
         // The specify text travels only with the 'other' category. The

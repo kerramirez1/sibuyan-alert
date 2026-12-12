@@ -3,6 +3,7 @@
  * Centralized service for managing real-time notifications and alerts
  */
 import { buildReportEvidenceObject } from '../utils/publicReport.js';
+import { hasOfficialCasualties, toSerializableCount } from '../utils/casualtyCounts.js';
 
 /**
  * Broadcast verified report alert to all responder units in a municipality
@@ -31,6 +32,7 @@ export const broadcastVerifiedReportToResponders = (io, report, municipalityId) 
         severity: report.severity,
         priority: report.priority,
         casualties: report.casualties,
+        possibleFatalitiesObserved: Boolean(report.possibleFatalitiesObserved),
         verifiedAt: report.verifiedAt,
         timestamp: new Date(),
     };
@@ -137,7 +139,14 @@ export const broadcastReportVerified = (io, report) => {
         barangay: report.barangay,
         severity: report.severity,
         priority: report.priority,
-        casualties: report.casualties,
+        // Public verification broadcast never leaks possibleFatalitiesObserved
+        // and never exposes fatality or missing counts pre-resolution.
+        casualties: {
+            injured: toSerializableCount(report.casualties?.injured),
+            fatalities: null,
+            missing: null,
+            recordedAt: null,
+        },
         evidence,
         evidenceCount: evidence.evidenceCount,
     });
@@ -268,6 +277,15 @@ export const broadcastReportTransfer = (io, report, fromMuni, toMuni, _reason) =
 export const broadcastReportResolved = (io, report, responder, agencyLabel) => {
     if (!io) return;
 
+    const officialCasualties = hasOfficialCasualties(report)
+        ? {
+            injured: toSerializableCount(report.casualties?.injured),
+            fatalities: toSerializableCount(report.casualties?.fatalities),
+            missing: toSerializableCount(report.casualties?.missing),
+            recordedAt: report.casualties.recordedAt,
+        }
+        : undefined;
+
     const publicPayload = {
         id: report._id,
         status: 'resolved',
@@ -277,6 +295,7 @@ export const broadcastReportResolved = (io, report, responder, agencyLabel) => {
             agency: responder.agency,
             agencyLabel,
         },
+        ...(officialCasualties ? { casualties: officialCasualties } : {}),
     };
 
     io.emit('reportResolved', publicPayload);
@@ -289,6 +308,18 @@ export const broadcastReportResolved = (io, report, responder, agencyLabel) => {
             agency: responder.agency,
             agencyLabel,
         },
+        ...(officialCasualties
+            ? {
+                casualties: {
+                    ...officialCasualties,
+                    recordedBy: {
+                        id: String(responder._id),
+                        name: responder.name,
+                        agency: responder.agency,
+                    },
+                },
+            }
+            : {}),
         resolutionNotes: report.resolutionNotes || '',
         // Room payloads only (reporter + municipality): the public emit
         // above keeps its existing shape.
@@ -374,6 +405,7 @@ export const broadcastDispatchEscalation = (io, report, { escalationCount, maxEs
         severity: report.severity,
         priority: report.priority,
         casualties: report.casualties,
+        possibleFatalitiesObserved: Boolean(report.possibleFatalitiesObserved),
         verifiedAt: report.verifiedAt,
         escalationCount,
         maxEscalations,

@@ -36,7 +36,6 @@ describe('report request validation', () => {
         [{ incidentTime: new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString() }, 'Incident time cannot be in the future'],
         [{ incidentType: 'invented-type' }, 'Invalid incident type'],
         [{ casualties: { injured: -1 } }, 'injured must be a non-negative whole number'],
-        [{ casualties: { fatalities: 1.5 } }, 'fatalities must be a non-negative whole number'],
     ])('rejects invalid report input %#', async (override, expectedMessage) => {
         const response = await request(createApp())
             .post('/reports')
@@ -47,6 +46,13 @@ describe('report request validation', () => {
             field: '',
             message: expectedMessage,
         });
+    });
+
+    test('accepts legacy queued payloads containing fatalities or missing so the controller can discard them', async () => {
+        await request(createApp())
+            .post('/reports')
+            .send({ ...validReport, casualties: { injured: 1, fatalities: 2, missing: 1 }, possibleFatalitiesObserved: true })
+            .expect(204);
     });
 
     test('rejects malformed resource identifiers before controller execution', async () => {

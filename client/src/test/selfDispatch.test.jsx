@@ -82,6 +82,17 @@ describe('self-dispatch countdown on the queue actions', () => {
         expect(screen.getByRole('button', { name: /Respond to incident/ })).toBeEnabled();
         expect(screen.queryByRole('button', { name: /Available in/ })).toBeNull();
     });
+
+    test('possibleFatalitiesObserved=true enables immediate self-dispatch even with null injured', () => {
+        renderActions(pendingReport({
+            casualties: { injured: null, fatalities: null, missing: null },
+            possibleFatalitiesObserved: true,
+            selfDispatchOpensAt: '2026-10-31T10:02:30.000Z',
+        }));
+
+        expect(screen.getByRole('button', { name: /Respond to incident/ })).toBeEnabled();
+        expect(screen.queryByRole('button', { name: /Available in/ })).toBeNull();
+    });
 });
 
 describe('unverified respond confirmation', () => {

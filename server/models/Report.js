@@ -9,6 +9,7 @@ import {
     resolveAccidentHotspotRule,
 } from '../utils/accidentHotspots.js';
 import { calculateReportPriority } from '../utils/reportPriority.js';
+import { officialCasualtySumExpr } from '../utils/casualtyCounts.js';
 
 /**
  * Incident Report Model
@@ -265,11 +266,31 @@ const reportSchema = new mongoose.Schema(
         // null means "not recorded" and is distinct from 0, which means "none".
         // Collapsing the two would let an incident with unknown casualties
         // display as "0 injured", which reads as a positive assertion.
-        // $sum aggregations ignore null, so totals are unaffected.
+        // Reporter intake may set `injured` only; `fatalities` and `missing`
+        // are always null until a responder records official casualties at
+        // resolution (stamped with recordedBy and recordedAt).
         casualties: {
             injured: { type: Number, default: null, min: 0 },
             fatalities: { type: Number, default: null, min: 0 },
             missing: { type: Number, default: null, min: 0 },
+            recordedBy: {
+                type: mongoose.Schema.Types.ObjectId,
+                ref: 'User',
+                default: null,
+            },
+            recordedAt: {
+                type: Date,
+                default: null,
+            },
+        },
+
+        // Reporter-observed early warning ("Possible fatalities at the scene").
+        // Warning only: drives urgent priority and immediate self-dispatch,
+        // never shown publicly, never rendered as a number, and never counted
+        // in analytics.
+        possibleFatalitiesObserved: {
+            type: Boolean,
+            default: false,
         },
 
         // Status & Workflow
@@ -560,11 +581,20 @@ reportSchema.pre('save', async function (next) {
         this.title = `${categoryLabels[this.incidentCategory] || 'Incident'} at ${this.address?.split(',')[0] || 'Unknown Location'}`;
     }
 
-    // Auto-calculate priority based on severity and casualties
+    // Auto-calculate priority based on severity, casualties, and the
+    // pre-resolution possible-fatalities early warning.
     // (shared helper: the atomic verify path bypasses this hook via
     // findOneAndUpdate and must apply the identical derivation)
-    if (this.isNew || this.isModified('severity') || this.isModified('casualties')) {
-        this.priority = calculateReportPriority(this.severity, this.casualties);
+    if (
+        this.isNew
+        || this.isModified('severity')
+        || this.isModified('casualties')
+        || this.isModified('possibleFatalitiesObserved')
+    ) {
+        const officialRecorded = Boolean(this.casualties?.recordedAt && this.casualties?.recordedBy);
+        this.priority = calculateReportPriority(this.severity, this.casualties, {
+            possibleFatalitiesObserved: !officialRecorded && Boolean(this.possibleFatalitiesObserved),
+        });
     }
 
     // Sibuyan Island bounds validation (warning only)
@@ -780,9 +810,9 @@ reportSchema.statics.getStatistics = async function (filters = {}) {
                     {
                         $group: {
                             _id: null,
-                            totalInjured: { $sum: '$casualties.injured' },
-                            totalFatalities: { $sum: '$casualties.fatalities' },
-                            totalMissing: { $sum: '$casualties.missing' },
+                            totalInjured: officialCasualtySumExpr('injured'),
+                            totalFatalities: officialCasualtySumExpr('fatalities'),
+                            totalMissing: officialCasualtySumExpr('missing'),
                         },
                     },
                 ],

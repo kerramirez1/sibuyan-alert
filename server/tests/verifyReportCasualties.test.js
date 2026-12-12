@@ -94,22 +94,49 @@ describe('verifyReport casualty correction', () => {
         jest.clearAllMocks();
     });
 
-    test('applies an admin casualty correction when verifying', async () => {
-        const report = createReport();
+    test('applies an admin injured-only correction when verifying', async () => {
+        const report = createReport({
+            casualties: { injured: 1, fatalities: null, missing: null, recordedBy: null, recordedAt: null },
+        });
         Report.findById.mockReturnValue({ populate: jest.fn().mockResolvedValue(report) });
         emulateAtomicVerify(report);
 
-        const req = createReq({ status: 'verified', casualties: { injured: 3, fatalities: 1, missing: 0 } });
+        const req = createReq({ status: 'verified', casualties: { injured: 5 } });
         const res = createRes();
 
         await verifyReport(req, res);
 
-        expect(report.casualties).toEqual({ injured: 3, fatalities: 1, missing: 0 });
+        expect(report.casualties).toEqual({
+            injured: 5,
+            fatalities: null,
+            missing: null,
+            recordedBy: null,
+            recordedAt: null,
+        });
         // The atomic write bypasses the pre-save hook, so the priority
-        // recalculation is applied inline: 3 injured + 1 fatality (x3) = 6.
-        expect(report.priority).toBe('urgent');
+        // recalculation is applied inline: 5 injured -> high.
+        expect(report.priority).toBe('high');
         expect(Report.findOneAndUpdate).toHaveBeenCalledTimes(1);
         expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ success: true }));
+    });
+
+    test('refuses fatalities or missing in an admin verify correction with 400', async () => {
+        for (const badCasualties of [{ injured: 2, fatalities: 1 }, { missing: 1 }]) {
+            const report = createReport();
+            Report.findById.mockReturnValue({ populate: jest.fn().mockResolvedValue(report) });
+            emulateAtomicVerify(report);
+
+            const res = createRes();
+            await verifyReport(createReq({ status: 'verified', casualties: badCasualties }), res);
+
+            expect(res.status).toHaveBeenCalledWith(400);
+            expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
+                success: false,
+                message: expect.stringMatching(/Only responders can record fatalities or missing/i),
+            }));
+            expect(Report.findOneAndUpdate).not.toHaveBeenCalled();
+            jest.clearAllMocks();
+        }
     });
 
     test('leaves casualties untouched when no correction is supplied', async () => {

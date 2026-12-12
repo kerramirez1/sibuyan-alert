@@ -29,7 +29,7 @@ const sanitizeCasualties = (casualties) => {
         if (!Number.isFinite(parsed)) return '';
         return Math.min(999, Math.max(0, parsed));
     };
-    return { injured: pick('injured'), fatalities: pick('fatalities'), missing: pick('missing') };
+    return { injured: pick('injured') };
 };
 
 const sanitizeText = (value, maxLength) => {
@@ -77,7 +77,8 @@ export const isDraftWorthy = ({ formData } = {}) => {
     if (sanitizeText(formData.incidentTime, 64).trim()) return true;
     if (sanitizeText(formData.incidentCategoryDetail, 60).trim()) return true;
     const casualties = sanitizeCasualties(formData.casualties);
-    if (casualties.injured !== '' || casualties.fatalities !== '' || casualties.missing !== '') return true;
+    if (casualties.injured !== '') return true;
+    if (formData.possibleFatalitiesObserved === true) return true;
     if (formData.severity && formData.severity !== 'moderate') return true;
     if (formData.incidentType && formData.incidentType !== 'vehicular') return true;
     if (formData.incidentCategory && formData.incidentCategory !== 'accident') return true;
@@ -97,6 +98,7 @@ export const buildDraftPayload = ({ formData, selectedLocation, locationCapture 
         incidentTime: sanitizeText(formData?.incidentTime, 64),
         severity: sanitizeText(formData?.severity, 32) || 'moderate',
         casualties: sanitizeCasualties(formData?.casualties),
+        possibleFatalitiesObserved: formData?.possibleFatalitiesObserved === true,
     },
     selectedLocation: sanitizeLocation(selectedLocation),
     locationCapture: sanitizeLocationCapture(locationCapture),

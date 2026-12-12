@@ -57,7 +57,10 @@ describe('resolveReport controller', () => {
         jest.clearAllMocks();
         req = {
             params: { id: 'report123' },
-            body: { resolutionNotes: 'Fixed the issue' },
+            body: {
+                resolutionNotes: 'Fixed the issue',
+                casualties: { injured: 0, fatalities: 0 },
+            },
             user: { _id: 'user1', role: 'responder', agency: 'MDRRMO', assignedMunicipality: 'Cajidiocan' },
             app: {
                 get: jest.fn().mockReturnValue({ emit: jest.fn() }),

@@ -22,7 +22,7 @@ import { readUploadBuffer, cleanupTempUploadFiles } from '../middleware/upload.j
 import { generateRedactedEvidenceDerivative } from '../services/evidenceDerivativeService.js';
 import { evidenceProcessingQueue } from '../services/evidenceProcessingQueue.js';
 import { INCIDENT_CATEGORIES } from '../config/incidentCategories.js';
-import { toOptionalCount } from '../utils/casualtyCounts.js';
+import { parsePossibleFatalitiesObserved, toOptionalCount } from '../utils/casualtyCounts.js';
 import {
     findDuplicateCandidates,
     DUPLICATE_RADIUS_METERS,
@@ -391,12 +391,20 @@ export const createReport = async (req, res) => {
 
         // Parse casualties from form data. Omitted fields stay null rather than
         // becoming 0, so "not recorded" is never displayed as "none".
+        // Reporter-supplied fatalities and missing are ALWAYS discarded here
+        // (stored null), never rejecting old offline-queued payloads — only
+        // responders hold authority to record official casualties at resolution.
         const casInput = req.body.casualties || {};
         const casualties = {
             injured: toOptionalCount(casInput.injured ?? req.body['casualties[injured]']),
-            fatalities: toOptionalCount(casInput.fatalities ?? req.body['casualties[fatalities]']),
-            missing: toOptionalCount(casInput.missing ?? req.body['casualties[missing]']),
+            fatalities: null,
+            missing: null,
+            recordedBy: null,
+            recordedAt: null,
         };
+        const possibleFatalitiesObserved = parsePossibleFatalitiesObserved(
+            req.body.possibleFatalitiesObserved
+        );
 
         // Phase 1 declares how many photos phase 2 will upload. Clamped here so a
         // malformed or hostile value cannot exceed what uploadReportImages accepts.
@@ -565,6 +573,7 @@ export const createReport = async (req, res) => {
             accidentType: finalType, // Legacy compatibility
             severity: severity || 'moderate',
             casualties,
+            possibleFatalitiesObserved,
             images: uploadedImageUrls,
             evidenceExpected: expectedEvidenceCount,
             videoExpected: req.body.videoExpected === 'true' || req.body.videoExpected === true,
@@ -607,6 +616,7 @@ export const createReport = async (req, res) => {
                 severity: report.severity,
                 priority: report.priority,
                 casualties: report.casualties,
+                possibleFatalitiesObserved: Boolean(report.possibleFatalitiesObserved),
                 responseEstimate,
                 videoPending: Boolean(report.videoExpected),
             };
@@ -655,6 +665,7 @@ export const createReport = async (req, res) => {
                     severity: report.severity,
                     priority: report.priority,
                     casualties: report.casualties,
+                    possibleFatalitiesObserved: Boolean(report.possibleFatalitiesObserved),
                     status: 'pending',
                     coordinates: report.coordinates,
                     incidentTime: report.incidentTime,
@@ -693,13 +704,21 @@ export const createReport = async (req, res) => {
                 await Promise.allSettled(
                     operationalUsers.map(async (opUser) => {
                         try {
+                            const fatalityWarningSuffix = report.possibleFatalitiesObserved
+                                ? ' — Possible fatalities reported; confirm on scene.'
+                                : '';
                             await Notification.createAndSend(
                                 {
                                     recipient: opUser._id,
                                     type: 'new_report',
                                     title: `${categoryConfig.emoji} New ${categoryConfig.label} Report`,
-                                    message: `New ${categoryConfig.label.toLowerCase()} reported at ${report.address}${locationResult.municipalityName ? ` (${locationResult.municipalityName})` : ''}`,
-                                    data: { reportId: report._id, category: finalCategory, municipality: locationResult.municipalityName },
+                                    message: `New ${categoryConfig.label.toLowerCase()} reported at ${report.address}${locationResult.municipalityName ? ` (${locationResult.municipalityName})` : ''}${fatalityWarningSuffix}`,
+                                    data: {
+                                        reportId: report._id,
+                                        category: finalCategory,
+                                        municipality: locationResult.municipalityName,
+                                        ...(report.possibleFatalitiesObserved ? { possibleFatalitiesObserved: true } : {}),
+                                    },
                                 },
                                 io
                             );

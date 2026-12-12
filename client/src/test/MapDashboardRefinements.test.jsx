@@ -193,11 +193,11 @@ describe('Map Dashboard Refinements and Operational Workspace', () => {
             // 4. Description
             expect(screen.getByText(/Two motorcycles collided at the junction/i)).toBeInTheDocument();
 
-            // 5. Casualties in 3-column grid
+            // 5. Pre-resolution public view shows reported Injured only — never Fatalities or Missing
             expect(screen.getByText('Injured')).toBeInTheDocument();
             expect(screen.getByText('2')).toBeInTheDocument();
-            expect(screen.getByText('Fatalities')).toBeInTheDocument();
-            expect(screen.getByText('Missing')).toBeInTheDocument();
+            expect(screen.queryByText('Fatalities')).not.toBeInTheDocument();
+            expect(screen.queryByText('Missing')).not.toBeInTheDocument();
 
             // 6. Privacy notice and no redundant action buttons
             expect(screen.getByText(/Personal identities and original evidence are protected/i)).toBeInTheDocument();
@@ -585,8 +585,11 @@ describe('Map Dashboard Refinements and Operational Workspace', () => {
 
             expect(screen.getByText(/No description provided\./i)).toBeInTheDocument();
             expect(screen.queryByText(/No casualties recorded/i)).not.toBeInTheDocument();
+            // Pre-resolution public view displays only Injured (explicit 0) — never Fatalities/Missing
             const zeroMetrics = screen.getAllByText('0');
-            expect(zeroMetrics.length).toBe(3); // Injured, Fatalities, Missing
+            expect(zeroMetrics.length).toBe(1);
+            expect(screen.queryByText('Fatalities')).not.toBeInTheDocument();
+            expect(screen.queryByText('Missing')).not.toBeInTheDocument();
         });
     });
 

@@ -131,12 +131,13 @@ describe('serializers — what the UI actually receives', () => {
         evidenceMetadata: [],
     };
 
-    test('public feed keeps null casualties and publishes the origin municipality', () => {
+    test('public feed keeps null casualties, hides pre-resolution fatalities, and publishes the origin municipality', () => {
         const out = toPublicReport(source, {});
 
         expect(out.casualties.injured).toBeNull();
-        expect(out.casualties.fatalities).toBe(2);
+        expect(out.casualties.fatalities).toBeNull();
         expect(out.casualties.missing).toBeNull();
+        expect(out).not.toHaveProperty('possibleFatalitiesObserved');
         expect(out.originalMunicipalityName).toBe('San Fernando');
     });
 
