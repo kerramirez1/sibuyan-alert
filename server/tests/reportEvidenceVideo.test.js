@@ -22,7 +22,8 @@ const fileId = '64b100000000000000000003';
 const url = `/api/files/${fileId}/clip.mp4`;
 const app = express();
 const emit = vi.fn();
-app.set('io', { to: room => ({ emit: (...args) => emit(room, ...args) }) });
+const except = vi.fn().mockReturnThis();
+app.set('io', { to: room => ({ except, emit: (...args) => emit(room, ...args) }) });
 app.use((req, res, next) => {
     req.user = { _id: req.get('viewer') || owner, role: 'reporter', isVerified: true };
     next();
@@ -95,6 +96,15 @@ describe('private video evidence', () => {
     test('rejects files over 20 MB with the video limit', async () => {
         const res = await upload(Buffer.alloc(20 * 1024 * 1024 + 1)).expect(400);
         expect(res.body.message).toContain('20 MB');
+    });
+    test('late uploads notify the reviewing admins without sending a video URL', async () => {
+        report.status = 'verified';
+        report.transferHistory = [{ fromMunicipalityName: 'Cajidiocan', toMunicipalityName: 'Magdiwang', decision: 'pending' }];
+        await upload(await media(10)).expect(200);
+        expect(except).toHaveBeenCalledWith('municipality_Magdiwang_responders');
+        expect(emit).toHaveBeenCalledWith('municipality_Magdiwang', 'reportEvidenceUpdated',
+            expect.objectContaining({ hasVideo: true, videoPending: false }));
+        expect(JSON.stringify(emit.mock.calls)).not.toContain(url);
     });
     test('denies unrelated reporters and closed reports', async () => {
         const clip = await media(10);

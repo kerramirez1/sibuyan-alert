@@ -160,6 +160,27 @@ describe('Admin and Responder Incident-Inspection Evidence Flow', () => {
         globalThis.URL.revokeObjectURL = vi.fn();
     });
 
+    test('an incoming transfer shows a late video without requiring an approval or reopening the inspector', async () => {
+        const incoming = {
+            ...summaryReportWithEvidence,
+            evidenceCount: 0, evidence: { count: 0, items: [] }, videoExpected: true, videoPending: true,
+            transferHistory: [{ fromMunicipalityName: 'Cajidiocan', toMunicipalityName: 'Magdiwang', decision: 'pending' }],
+        };
+        const detail = { ...incoming, detailCompleteness: 'full' };
+        const url = '/api/files/607f1f77bcf86cd799439011/clip.mp4';
+        adminAPI.getReportById.mockResolvedValueOnce({ data: { data: detail } })
+            .mockResolvedValueOnce({ data: { data: { ...detail, videoPending: false, evidenceVideo: { url } } } });
+        render(<TestInspectorWithHook initialReport={incoming} user={{ ...adminUser, assignedMunicipality: 'Magdiwang' }} />);
+        await screen.findByText('Private video pending upload.');
+        act(() => socketMock.subscribers.reportEvidenceUpdated({
+            reportId: incoming._id, evidenceCount: 0, hasVideo: true, videoPending: false,
+        }));
+        const player = await screen.findByLabelText('Private video evidence');
+        expect(player).toHaveAttribute('src', url);
+        expect(player).toBeVisible();
+        expect(adminAPI.getReportById).toHaveBeenCalledTimes(2);
+    });
+
     test('1. Municipal admin inspects report and renders authorized evidence image from full detail response', async () => {
         adminAPI.getReportById.mockResolvedValueOnce({
             data: {

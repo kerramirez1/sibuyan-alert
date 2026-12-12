@@ -53,6 +53,37 @@ export const canViewOperationalReport = (user, report) => (
     isMunicipalAdminInReportScope(user, report) || isResponderInReportScope(user, report)
 );
 
+// A transfer entry is pending only when decision === 'pending' and it has not
+// already been acted on or moved away from its origin municipality (guards
+// against Mongoose schema defaults applied when hydrating legacy entries).
+export const isPendingTransferEntry = (entry, report) => {
+    if (!entry || entry.decision !== 'pending') return false;
+    if (entry.acknowledgedAt || entry.decidedAt) return false;
+    if (entry.fromMunicipalityName && report?.municipalityName && report.municipalityName !== entry.fromMunicipalityName) {
+        return false;
+    }
+    if (entry.toMunicipalityName && report?.municipalityName && report.municipalityName === entry.toMunicipalityName) {
+        return false;
+    }
+    return true;
+};
+
+// Only the active request grants pre-approval video review. A stale history
+// entry or a report that has since moved cannot authorize a new reader.
+export const pendingVideoDestination = (report) => {
+    const entry = report?.transferHistory?.at(-1);
+    if (!['verified', 'transferred'].includes(report?.status)
+        || !report.municipalityName || entry?.fromMunicipalityName !== report.municipalityName
+        || !isPendingTransferEntry(entry, report)) return null;
+    return entry.toMunicipalityName || null;
+};
+
+export const canReviewIncomingVideo = (user, report) => Boolean(
+    user?.role === 'municipal_admin'
+    && user.assignedMunicipality
+    && user.assignedMunicipality === pendingVideoDestination(report)
+);
+
 export const canViewReporterContact = (user, report) => (
     isMunicipalAdminInReportScope(user, report) || isAssignedResponder(user, report)
 );

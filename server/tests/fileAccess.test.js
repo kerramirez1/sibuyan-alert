@@ -22,13 +22,12 @@ describe('private evidence video delivery', () => {
         const bytes = Buffer.from('0123456789');
         const openDownloadStream = jest.fn((key, options) => Readable.from([bytes.subarray(options?.start, options?.end)]));
         jest.spyOn(grid, 'getGridFsBucket').mockReturnValue({ openDownloadStream });
-        jest.spyOn(Report, 'findById').mockResolvedValue({
-            reporter: 'owner', municipalityName: 'Cajidiocan', status: 'verified',
-        });
+        const report = { reporter: 'owner', municipalityName: 'Cajidiocan', status: 'verified' };
+        jest.spyOn(Report, 'findById').mockResolvedValue(report);
         const app = express();
         app.get('/:id', (req, res) => {
             const role = req.get('role');
-            if (role) req.user = { _id: role === 'reporter' ? 'owner' : role, role, assignedMunicipality: 'Cajidiocan' };
+            if (role) req.user = { _id: role === 'reporter' ? 'owner' : role, role, assignedMunicipality: req.get('municipality') || 'Cajidiocan' };
             return streamFile(req, res);
         });
         const get = (role = 'reporter') => request(app).get('/' + id).set('role', role);
@@ -47,6 +46,30 @@ describe('private evidence video delivery', () => {
         for (const value of ['bytes=10-', 'bytes=5-2', 'bytes=-0', 'bytes=0-1,4-5', 'invalid']) {
             await get().set('Range', value).expect(416).expect('Content-Range', 'bytes */10');
         }
+        const transfer = { fromMunicipalityName: 'Cajidiocan', toMunicipalityName: 'Magdiwang', decision: 'pending' };
+        report.transferHistory = [transfer];
+        const review = () => get('municipal_admin').set('municipality', 'Magdiwang').set('Range', 'bytes=1-4');
+        await review().expect(206).expect('Content-Range', 'bytes 1-4/10');
+        await get('responder').set('municipality', 'Magdiwang').expect(403);
+        await get('municipal_admin').set('municipality', 'San Fernando').expect(403);
+        file.metadata.category = 'report_evidence';
+        await review().expect(403);
+        file.metadata.category = 'report_evidence_video';
+        for (const decision of ['cancelled', 'disapproved']) {
+            transfer.decision = decision;
+            await review().expect(403);
+        }
+        transfer.decision = 'pending';
+        transfer.decidedAt = new Date();
+        await review().expect(403);
+        transfer.decidedAt = null;
+        report.municipalityName = 'San Fernando';
+        await review().expect(403);
+        transfer.decision = 'approved';
+        report.municipalityName = 'Magdiwang';
+        await review().expect(206);
+        report.municipalityName = 'Cajidiocan';
+
         file.metadata.mimeType = 'image/png';
         await get().set('Range', 'bytes=2-5').expect(200).expect('Content-Length', '10');
     });

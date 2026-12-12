@@ -1,7 +1,7 @@
 import mongoose from 'mongoose';
 import { findGridFsFile, getGridFsBucket, sanitizeFilename } from '../services/gridFsService.js';
 import Report from '../models/Report.js';
-import { canViewReportEvidence, getEntityId } from '../utils/reportAccess.js';
+import { canReviewIncomingVideo, canViewReportEvidence, getEntityId } from '../utils/reportAccess.js';
 
 export const canReadFile = async (file, user, { findReportById = Report.findById.bind(Report) } = {}) => {
     const isVideo = file.metadata?.category === 'report_evidence_video';
@@ -23,7 +23,7 @@ export const canReadFile = async (file, user, { findReportById = Report.findById
         if (!reportId) return false;
 
         const report = await findReportById(reportId);
-        return Boolean(report && canViewReportEvidence(user, report));
+        return canViewReportEvidence(user, report) || (isVideo && canReviewIncomingVideo(user, report));
     }
 
     return user.role === 'municipal_admin'

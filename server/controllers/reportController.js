@@ -7,7 +7,7 @@ import mongoose from 'mongoose';
 import { promises as fs } from 'fs';
 import { toPublicReport, buildReportEvidenceObject } from '../utils/publicReport.js';
 import { FALSE_INFORMATION_EXCLUSION } from '../utils/analyticsScope.js';
-import { canViewOperationalReport, getEntityId } from '../utils/reportAccess.js';
+import { canViewOperationalReport, getEntityId, pendingVideoDestination } from '../utils/reportAccess.js';
 import User from '../models/User.js';
 import Municipality from '../models/Municipality.js';
 import Notification from '../models/Notification.js';
@@ -2016,6 +2016,13 @@ const emitEvidenceUpdate = (req, report) => {
         const payload = { ...photos, hasVideo, videoPending: Boolean(report.videoExpected && !hasVideo) };
         if (report.municipalityName) {
             io.to(`municipality_${report.municipalityName}`).emit('reportEvidenceUpdated', payload);
+        }
+        // The receiving admin may already be reviewing the request when
+        // phase two completes. The drawer refetches the authorized details.
+        const destination = hasVideo && pendingVideoDestination(report);
+        if (destination) {
+            const room = `municipality_${destination}`;
+            io.to(room).except(`${room}_responders`).emit('reportEvidenceUpdated', payload);
         }
         // Signed-in reporters receive status flags only, never a URL.
         io.to('reporters').emit('reportEvidenceUpdated', payload);

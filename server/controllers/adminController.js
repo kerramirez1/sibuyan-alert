@@ -17,6 +17,8 @@ import { deleteGridFsFilesByUrls, getGridFsBucket, uploadFilesToGridFS } from '.
 import { cleanupTempUploadFiles } from '../middleware/upload.js';
 import {
     canViewOperationalReport,
+    canReviewIncomingVideo,
+    isPendingTransferEntry,
     canViewReporterContact,
     isMunicipalAdminInReportScope,
 } from '../utils/reportAccess.js';
@@ -68,21 +70,6 @@ const reportMediaUrls = (report) => [
 const ensureReportScopeAccess = (user, report) => {
     if (!user?.assignedMunicipality) return false;
     return report.municipalityName === user.assignedMunicipality;
-};
-
-// A transfer entry is pending only when decision === 'pending' and it has not
-// already been acted on or moved away from its origin municipality (guards
-// against Mongoose schema defaults applied when hydrating legacy entries).
-const isPendingTransferEntry = (entry, report) => {
-    if (!entry || entry.decision !== 'pending') return false;
-    if (entry.acknowledgedAt || entry.decidedAt) return false;
-    if (entry.fromMunicipalityName && report?.municipalityName && report.municipalityName !== entry.fromMunicipalityName) {
-        return false;
-    }
-    if (entry.toMunicipalityName && report?.municipalityName && report.municipalityName === entry.toMunicipalityName) {
-        return false;
-    }
-    return true;
 };
 
 const findPendingTransferEntry = (report) => (
@@ -829,10 +816,8 @@ export const getAllReports = async (req, res) => {
         res.json({
             success: true,
             data: {
-                // An incoming transfer may be reviewed before the receiving
-                // office has access to the original media.
                 reports: reports.map(report => toOperationalReportSummary(report, {
-                    includeVideo: canViewOperationalReport(admin, report),
+                    includeVideo: canViewOperationalReport(admin, report) || canReviewIncomingVideo(admin, report),
                 })),
                 pagination: {
                     page: safePage,
@@ -915,7 +900,7 @@ export const getOperationalReportById = async (req, res) => {
             data: {
                 ...toOperationalReport(report, {
                     includeReporterContact: canViewReporterContact(req.user, report),
-                    includeVideo: canViewOperationalReport(req.user, report),
+                    includeVideo: canViewOperationalReport(req.user, report) || canReviewIncomingVideo(req.user, report),
                     includeAdministrative: isMunicipalAdminInReportScope(req.user, report) || hasPendingIncomingTransfer,
                 }),
                 viewCount: report.viewCount || 0,

@@ -4,6 +4,7 @@ vi.mock('../models/User.js', () => ({ default: {} }));
 vi.mock('../models/Report.js', () => ({
     default: {
         find: vi.fn(),
+        findById: vi.fn(),
         countDocuments: vi.fn(),
         // The queue derives its per-status counters from one $group instead of
         // six separate countDocuments calls.
@@ -29,7 +30,7 @@ vi.mock('../services/socketService.js', () => ({
 }));
 vi.mock('../services/gridFsService.js', () => ({ deleteGridFsFilesByUrls: vi.fn() }));
 
-const { getAllReports } = await import('../controllers/adminController.js');
+const { getAllReports, getOperationalReportById } = await import('../controllers/adminController.js');
 const { default: Report } = await import('../models/Report.js');
 
 const createResponse = () => {
@@ -55,6 +56,41 @@ describe('municipality-scoped incident notification deep links', () => {
 
         expect(response.status).toHaveBeenCalledWith(400);
         expect(Report.find).not.toHaveBeenCalled();
+    });
+
+    test('the receiving admin sees video in the queue and detail before approval, without reporter contact access', async () => {
+        const report = {
+            _id: '64b100000000000000000001', municipalityName: 'Cajidiocan', status: 'verified',
+            reporter: { name: 'Owner', email: 'private@example.com' },
+            transferHistory: [{ fromMunicipalityName: 'Cajidiocan', toMunicipalityName: 'Magdiwang', decision: 'pending' }],
+            videoExpected: true, evidenceVideo: { url: '/api/files/64b100000000000000000002/clip.mp4' },
+        };
+        const user = { _id: 'admin', role: 'municipal_admin', assignedMunicipality: 'Magdiwang' };
+        const query = {
+            populate: vi.fn().mockReturnThis(), sort: vi.fn().mockReturnThis(), limit: vi.fn().mockReturnThis(),
+            skip: vi.fn().mockReturnThis(), maxTimeMS: vi.fn().mockReturnThis(), lean: vi.fn().mockResolvedValue([report]),
+        };
+        Report.find.mockReturnValue(query);
+        Report.countDocuments.mockReturnValue({ maxTimeMS: vi.fn().mockResolvedValue(1) });
+        Report.aggregate.mockReturnValue({ option: vi.fn().mockResolvedValue([]) });
+        const list = createResponse();
+        await getAllReports({ user, query: { reportId: report._id } }, list);
+        expect(list.json.mock.calls[0][0].data.reports[0]).toMatchObject({ evidenceVideo: report.evidenceVideo });
+
+        const chain = Object.assign(Promise.resolve(report), { populate: vi.fn().mockReturnThis() });
+        Report.findById.mockReturnValue(chain);
+        const inspect = async viewer => {
+            const response = createResponse();
+            await getOperationalReportById({ user: viewer, params: { id: report._id } }, response);
+            return response;
+        };
+        const details = (await inspect(user)).json.mock.calls[0][0].data;
+        expect(details.evidenceVideo).toEqual(report.evidenceVideo);
+        expect(details.reporter).not.toHaveProperty('email');
+        expect((await inspect({ ...user, role: 'responder' })).status).toHaveBeenCalledWith(403);
+        expect((await inspect({ ...user, assignedMunicipality: 'San Fernando' })).status).toHaveBeenCalledWith(403);
+        report.transferHistory[0].decision = 'cancelled';
+        expect((await inspect(user)).status).toHaveBeenCalledWith(403);
     });
 
     test('combines a valid report ID with the authenticated municipality scope', async () => {
