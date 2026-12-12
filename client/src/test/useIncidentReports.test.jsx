@@ -59,6 +59,32 @@ describe('useIncidentReports realtime synchronization', () => {
         expect(result.current.loading).toBe(false);
     });
 
+    test('keeps transfer decisions on the summary trail through resolution before refetch', async () => {
+        const page = await fetchQueuePage(['report-1']);
+        const previous = { fromMunicipalityName: 'Cajidiocan', toMunicipalityName: 'Magdiwang' };
+        page.data.data.reports[0].transferTrail = [previous];
+        const refresh = Promise.withResolvers();
+        getReportsMock.mockResolvedValueOnce(page).mockReturnValue(refresh.promise);
+        const { result } = renderHook(() => useIncidentReports({
+            subscribe: subscribeMock, role: 'municipal_admin',
+        }));
+        await waitFor(() => expect(result.current.loading).toBe(false));
+
+        const entry = { fromMunicipalityName: 'Magdiwang', toMunicipalityName: 'San Fernando' };
+        act(() => listeners.get('transferRequested')({ id: 'report-1', ...entry }));
+        expect(result.current.reports[0].transferTrail).toEqual([previous, { ...entry, decision: 'pending' }]);
+
+        act(() => {
+            listeners.get('transferDecided')({ id: 'report-1', decision: 'approved', municipalityName: 'San Fernando' });
+            listeners.get('reportResolved')({ id: 'report-1' });
+        });
+        expect(result.current.reports[0]).toMatchObject({
+            status: 'resolved', municipalityName: 'San Fernando',
+            transferTrail: [previous, { ...entry, decision: 'approved' }],
+        });
+        await act(async () => refresh.resolve(page));
+    });
+
     test('resynchronizes the queue after a socket reconnect', async () => {
         const { result, rerender } = renderHook(
             ({ reconnectVersion }) => useIncidentReports({

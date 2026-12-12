@@ -131,6 +131,8 @@ const SCOPE_MAP_HEADING = Object.freeze({
 
 // Related panels share one surface; typography and theme tokens stay local to analytics.
 const PANEL_SURFACE = styles.surface;
+const TRANSFER_METRIC_LABEL = 'Resolved from other municipalities';
+const OVERVIEW_GRID = 'grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 [&>*:nth-child(even)]:border-l md:[&>*:nth-child(3)]:border-l max-md:[&>*:nth-child(n+3)]:border-t max-lg:[&>*:last-child]:col-span-full max-lg:[&>*:last-child]:border-t lg:[&>*:last-child]:border-l';
 const PANEL_CLASS = styles.panel;
 const PANEL_HEADER_CLASS = styles.panelHeader;
 const PANEL_TITLE_CLASS = styles.title;
@@ -763,6 +765,9 @@ const DashboardAnalyticsWorkspace = ({
     }, [safeZones, hasMunicipality, user?.assignedMunicipality]);
     const safeChartData = toSafeArray(chartData);
     const safeMetrics = (performanceMetrics && typeof performanceMetrics === 'object') ? performanceMetrics : {};
+    const resolvedCount = safeMetrics.resolvedCount ?? 0;
+    const resolvedFromTransfersCount = safeMetrics.resolvedFromTransfersCount ?? 0;
+    const transferShare = resolvedCount > 0 ? Math.round(100 * resolvedFromTransfersCount / resolvedCount) : 0;
     const effectiveMonth = toValidDate(selectedMonth) || new Date();
     const currentYear = new Date().getFullYear();
     const effectiveYear = Number.isFinite(Number(selectedYear)) ? Number(selectedYear) : currentYear;
@@ -961,7 +966,8 @@ const DashboardAnalyticsWorkspace = ({
                     { metric: 'Pending Review', value: safeMetrics.pendingCount ?? 0 },
                     { metric: 'Available for Dispatch', value: safeMetrics.dispatchReadyCount ?? 0 },
                     { metric: 'Active Responses', value: safeMetrics.respondingCount ?? 0 },
-                    { metric: 'Resolved Cases', value: safeMetrics.resolvedCount ?? 0 },
+                    { metric: 'Resolved Cases', value: resolvedCount },
+                    { metric: TRANSFER_METRIC_LABEL, value: resolvedFromTransfersCount },
                     { metric: 'Resolution Rate', value: `${safeMetrics.resolutionRate ?? 0}%` },
                     { metric: `Average Response Time (Minutes, n=${responseSampleN})`, value: safeMetrics.avgResponseMin ?? 'No data' },
                     { metric: `Median Response Time (Minutes, n=${responseSampleN})`, value: safeMetrics.medianResponseMin ?? 'No data' },
@@ -999,8 +1005,8 @@ const DashboardAnalyticsWorkspace = ({
                     <Skeleton variant="text" className="h-4 w-full max-w-xl" />
                     <Skeleton variant="text" className="h-12 w-64 max-w-full" />
                 </div>
-                <div className={`${PANEL_SURFACE} grid grid-cols-2 md:grid-cols-4 [&>*:nth-child(even)]:border-l md:[&>*:nth-child(3)]:border-l max-md:[&>*:nth-child(n+3)]:border-t`}>
-                    {[0, 1, 2, 3].map((item) => (
+                <div className={`${PANEL_SURFACE} ${OVERVIEW_GRID}`}>
+                    {[0, 1, 2, 3, 4].map((item) => (
                         <div key={item} className={styles.metric}>
                             <Skeleton variant="text" className="h-3 w-20" />
                             <Skeleton variant="text" className="mt-2 h-7 w-12" />
@@ -1211,7 +1217,7 @@ const DashboardAnalyticsWorkspace = ({
                 </div>
 
                 <div className={`${PANEL_SURFACE} mt-2.5 overflow-hidden`}>
-                    <dl data-testid="overview-band" className="grid grid-cols-2 md:grid-cols-4 [&>*:nth-child(even)]:border-l md:[&>*:nth-child(3)]:border-l max-md:[&>*:nth-child(n+3)]:border-t">
+                    <dl data-testid="overview-band" className={OVERVIEW_GRID}>
                         <MetricTile
                             label="Pending review"
                             status="pending"
@@ -1234,8 +1240,13 @@ const DashboardAnalyticsWorkspace = ({
                         <MetricTile
                             label="Resolved"
                             status="resolved"
-                            value={safeMetrics.resolvedCount ?? 0}
+                            value={resolvedCount}
                             helper={`${safeMetrics.resolutionRate ?? 0}% resolution rate`}
+                        />
+                        <MetricTile
+                            label={TRANSFER_METRIC_LABEL}
+                            value={resolvedFromTransfersCount}
+                            helper={resolvedCount > 0 ? `${transferShare}% of resolved cases` : 'No resolved cases in scope'}
                         />
                     </dl>
 

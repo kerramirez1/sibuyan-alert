@@ -35,7 +35,7 @@ import {
     resolveDashboardView,
 } from '../utils/dashboardView';
 import { withoutFocusedEntity } from '../utils/dashboardFocus';
-import { isUnverifiedReport } from '../components/adminReports/incidentReportConfig';
+import { isResolvedFromTransfer, isUnverifiedReport } from '../components/adminReports/incidentReportConfig';
 import { ANALYTICS_SCOPE, buildPeriodIncidentTrend } from '../utils/analyticsTrend';
 import {
     getManilaCalendarDateKey,
@@ -1153,12 +1153,15 @@ const DashboardPage = () => {
             medianResponseMin,
             responseSampleCount: responseMinutes.length,
             resolvedCount: resolvedReports.length,
+            resolvedFromTransfersCount: resolvedReports.filter((report) => (
+                isResolvedFromTransfer(report, activeMunicipality)
+            )).length,
             respondingCount: respondingReports.length,
             pendingCount,
             dispatchReadyCount,
             resolutionRate,
         };
-    }, [isReportAssigned, periodReports]);
+    }, [activeMunicipality, isReportAssigned, periodReports]);
 
 
     const showMapWorkspace = dashboardView === DASHBOARD_MAP_VIEW;

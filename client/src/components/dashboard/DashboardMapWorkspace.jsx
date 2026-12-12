@@ -45,7 +45,7 @@ import {
     isIslandMapScope,
     normalizeMapScope,
 } from '../../utils/mapScope';
-import { canSelfDispatch, getIncidentCapabilities, isAdminReviewable } from '../adminReports/incidentReportConfig';
+import { canSelfDispatch, getIncidentCapabilities, isAdminReviewable, isResolvedFromTransfer } from '../adminReports/incidentReportConfig';
 import useNow from '../../hooks/useNow';
 import { getReportIncidentTypeLabel } from '../../config/incidentTypes';
 import { getMunicipalityMapFocus, getIslandMapFocus } from '../../utils/sibuyanLocations';
@@ -412,29 +412,8 @@ const MetricStripItem = ({
         // No hover translate: at lg these cards stack in a column, where nudging
         // one card up by a pixel reads as the whole column twitching rather than
         // as that card lifting out of a row.
-        //
-        // One padding per arrangement, and the two ends are the ones that are
-        // easy to get wrong. On a phone the card is one of four in a two-by-two
-        // band above the map — the whole KPI area, and the map's loss — so
-        // `px-2 py-2` is the tightest step that still reads as a card, and the
-        // horizontal 8px is a measurement rather than a taste: at 375px a
-        // half-width card is 167px wide, so this is the 151px the supporting
-        // line has to fit a sentence into. From sm it is a card with room to
-        // breathe, which is what the band's flat height can afford.
-        //
-        // From lg the padding goes back down, because the card has changed
-        // sides: it is now one of four standing in the map's own column, and
-        // that column is exactly as tall as the map beside it. `lg:py-2` is what
-        // lets the stack close inside the 420px floor the row guarantees, and
-        // `lg:justify-center` is what makes the tiles read as four equal panels
-        // instead of four captions pinned to the top of their boxes — the grid
-        // gives each one an equal share of the column (see the cards grid), and
-        // the tile centres its own two rows in that share.
-        //
-        // `className` is the caller's, and it exists for one job: the overview
-        // grid hands a card the whole row on a phone when the band has an odd
-        // number of them (see the cards grid below), so the grid never ends in a
-        // half-width hole.
+        // The overview grid supplies the phone span and compact spacing for
+        // the admin's five cards. Desktop rows grow to fit wrapped labels.
         // `bg-white`, not the `bg-white/95` this used to carry: the map card
         // beside it is solid, and two halves of one row reading as two slightly
         // different surfaces is exactly the kind of difference a reader notices
@@ -508,18 +487,7 @@ const MetricStripItem = ({
     </button>
 );
 
-/**
- * The two counts the KPI band exists for: what is waiting to be reviewed and
- * what is currently being worked. They lead the band — the first row when there
- * are four cards to fill two rows — and they are also the card that takes the
- * whole row when a role has an odd number of them (a guest sees three), so the
- * grid never ends in a hole.
- *
- * It is the band's arrangement, not the card's: at sm and wider the grid is a
- * single column again and every card is the same width, which is the shape the
- * workspace's right-hand column needs.
- */
-const PRIMARY_METRIC_IDS = new Set(['pending', 'active']);
+const TRANSFER_METRIC_ID = 'resolved-from-transfers';
 
 const DashboardMapWorkspace = ({
     user,
@@ -1049,10 +1017,7 @@ const DashboardMapWorkspace = ({
             description: `${resolvedArchivePanelDescription} · ${resolvedTodayMappedCount} today`,
         };
 
-    // The signed-in row: four cards, one order, one set of names, for reporter,
-    // responder and municipal admin alike. The rail is the same for those roles
-    // too (see mapExperience), so each card is simply one of the rail's sets in
-    // the viewer's own words — and it opens exactly what it counts.
+    // The first four cards share the same order across all signed-in roles.
     //
     // What a role can DO with a record is not visible here on purpose: the
     // verbs live on the panel's buttons, driven by `mapExperience.canRespond` /
@@ -1100,20 +1065,27 @@ const DashboardMapWorkspace = ({
         },
     ];
 
-    // Everyone signed in reads the same row. The only shorter row is a guest's,
-    // and it is shorter because the API does not send an anonymous viewer
-    // pending rows — not because a guest should be shown less of the same thing.
-    const metrics = (isReporter || isResponder || isAdmin) ? signedInMetrics : publicMetrics;
+    // The panel shows only the local subset. The Resolved tab keeps its full archive.
+    const hasTransferMetric = isAdmin && user?.role === 'municipal_admin';
+    if (hasTransferMetric) {
+        const records = resolvedMapReports.filter((report) => (
+            isResolvedFromTransfer(report, user.assignedMunicipality)
+        ));
+        const label = 'Resolved from other municipalities';
+        signedInMetrics.push({
+            id: TRANSFER_METRIC_ID, label, value: records.length, records,
+            helper: 'Transferred in and closed here', statusDot: 'bg-gray-400',
+            panelType: 'incidents', panelTitle: label, mapFilter: 'resolved',
+            panelDescription: `${records.length} transferred-in ${records.length === 1 ? 'incident' : 'incidents'} resolved here`,
+            emptyTitle: 'No transferred-in incidents resolved yet',
+            emptyDescription: 'Incidents received from other municipalities will appear here once resolved.',
+        });
+    }
 
-    // One rule decides what a card is: the number, the list it opens, and the
-    // pins the map shows all come from one array, so every card can point the
-    // map at the tab it counts. The two cards that could not used to explain
-    // themselves in their accessible name instead of in their number —
-    // "Resolved today" was time-scoped while the Resolved tab is the archive,
-    // so the same screen could read 0 resolved beside a Resolved tab reading 2.
-    // A time-scoped or otherwise narrower count now belongs in the supporting
-    // line and the panel description, never in the value slot: the value slot is
-    // read as "the size of the set this card opens".
+    const metrics = (isReporter || isResponder || isAdmin) ? signedInMetrics : publicMetrics;
+    const summaryRows = hasTransferMetric ? 'lg:auto-rows-[minmax(min-content,1fr)]' : 'lg:auto-rows-fr';
+
+    // Look up the panel by card ID because two cards share the Resolved filter.
     const activeOverviewMetric = metrics.find(
         (metric) => `${OVERVIEW_PANEL_PREFIX}${metric.id}` === mapSummaryPanel,
     ) || null;
@@ -1123,7 +1095,7 @@ const DashboardMapWorkspace = ({
     const hasSummaryPanel = Boolean(isIncidentSummaryPanel || isRiskZoneSummaryPanel || isTrustPointsPanel);
     // The summary panel's top rule repeats the tone of whatever it is showing:
     // the card that opened it when a card did, otherwise the rail filter that
-    // owns it. It is what still states which of the four numbers the reader is
+    // owns it. It still identifies which metric the reader is
     // looking at once the cards themselves have given the column up.
     // Resolved once, so the rule on the pane's leading edge and the dot beside
     // its title are the same tone by construction and cannot disagree about
@@ -1566,7 +1538,7 @@ const DashboardMapWorkspace = ({
              * responder only have this screen.
              *
              * On a phone it is the opposite, and deliberately so. The page is an
-             * incident map: the map leads it, filters and all, and the four
+             * incident map: the map leads it, filters and all, and the
              * counts follow as the summary of what is on it. A 375x667 screen
              * cannot show a band of KPIs and a usable canvas at once, and the
              * canvas is the one an operator works from — so the map takes the
@@ -1612,12 +1584,7 @@ const DashboardMapWorkspace = ({
                 stays FIRST in the DOM, so the tab order, the pane's box and the
                 tests that read the cards before the map are untouched. */}
             <div className="flex flex-col gap-2 sm:gap-2 lg:grid lg:min-h-0 lg:flex-1 lg:grid-cols-[minmax(0,1fr)_clamp(288px,24vw,332px)] lg:items-stretch lg:gap-2">
-            {/* The summary box is the box a card's records open into. On a phone
-                it hugs the two-by-two band instead of reserving a height: two
-                rows of cards are the honest height, and the page is ~110px
-                shorter for it — which, with the map at the top, is the
-                difference between reaching the KPIs and scrolling past an empty
-                box to do it.
+            {/* On phones the summary box grows with the number of cards.
 
                 It still carries the map frame's own height from sm: a flat
                 460px, and the column's share of the viewport from lg. While a
@@ -1642,8 +1609,7 @@ const DashboardMapWorkspace = ({
                 {/* The cards keep their box while the pane is open: `invisible`
                     holds the space without painting it, which is what lets the
                     pane cover exactly the box the cards were standing in — the
-                    same height to the pixel, whether the box carries three cards
-                    or four. Unmounting them instead would let the box collapse
+                    same height to the pixel. Unmounting them instead would let the box collapse
                     and the pane shrink to its own content, which is the one
                     thing this pane must not do. */}
                 <div className={`lg:flex lg:h-full lg:min-h-0 lg:flex-col ${isSummaryPaneOpen ? 'invisible' : ''}`}>
@@ -1667,33 +1633,18 @@ const DashboardMapWorkspace = ({
                         <span className="sm:hidden">Tap to view records</span>
                     </p>
                 </div>
-                {/* The KPI band: a two-by-two grid on a phone — pending review and
-                    active incidents on the first row, resolved and risk zones on
-                    the second — where the four cards used to take four rows and
-                    ~110px more of the page than the map could spare.
-
-                    Row order is the priority. The two counts an operator acts on
-                    lead, and the two that report on the record behind them follow.
-                    The cards themselves stay equal — one width, one padding, one
-                    number size — because a band read at a glance cannot afford a
-                    tile that looks more urgent than its neighbour: what tells the
-                    reader which KPI matters is where it sits.
-
-                    Guests use three equal full-width rows on phones. Signed-in
-                    users retain this existing two-column arrangement. */}
-                {/* `auto-rows-fr` from lg: however many tiles there are (four for
-                    a signed-in role, three for a guest), the column's remaining
-                    height is divided equally between them, which is what keeps
-                    the band's rhythm even rather than leaving the last of them a
-                    different size. */}
-                <div className={`mt-1.5 grid ${isGuestLayout ? 'grid-cols-1 max-sm:auto-rows-fr' : 'grid-cols-2'} gap-2 sm:mt-2 sm:grid-cols-1 sm:gap-3 lg:min-h-0 lg:flex-1 lg:auto-rows-fr lg:gap-2`} data-testid="map-summary-cards">
+                {/* The admin's fifth card gets its own row below the two phone
+                    pairs. On wider screens the cards share one column. */}
+                <div className={`mt-1.5 grid ${isGuestLayout ? 'grid-cols-1 max-sm:auto-rows-fr' : 'grid-cols-2'} gap-2 sm:mt-2 sm:grid-cols-1 sm:gap-3 lg:min-h-0 lg:flex-1 ${summaryRows} lg:gap-2`} data-testid="map-summary-cards">
                     {metrics.map((metric, index) => (
                         <MetricStripItem
                             key={metric.id}
                             index={index}
                             className={isGuestLayout
                                 ? 'max-sm:min-h-[104px]'
-                                : metrics.length % 2 === 1 && PRIMARY_METRIC_IDS.has(metric.id) ? 'col-span-2 sm:col-span-1' : ''}
+                                : hasTransferMetric
+                                    ? `sm:py-1.5 ${metric.id === TRANSFER_METRIC_ID ? 'col-span-2 sm:col-span-1' : ''}`
+                                    : metrics.length % 2 === 1 && metric.id === 'active' ? 'col-span-2 sm:col-span-1' : ''}
                             label={metric.label}
                             value={metric.value}
                             helper={metric.helper}

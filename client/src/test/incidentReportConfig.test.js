@@ -6,10 +6,58 @@ import {
     getSelfDispatchWaitMs,
     hasReportedCasualties,
     isAdminReviewable,
+    isResolvedFromTransfer,
     isUnverifiedReport,
     isWithinMunicipalAdminScope,
     isWithinResponderScope,
 } from '../components/adminReports/incidentReportConfig';
+
+describe('isResolvedFromTransfer', () => {
+    const incoming = { fromMunicipalityName: 'Cajidiocan', toMunicipalityName: 'Magdiwang' };
+    const approved = { ...incoming, decision: 'approved' };
+    const onward = { fromMunicipalityName: 'Magdiwang', toMunicipalityName: 'San Fernando', decision: 'approved' };
+    const resolved = { status: 'resolved', municipalityName: 'Magdiwang', transferTrail: [approved] };
+
+    test('accepts normalized summary and detail names, including legacy transfers', () => {
+        expect(isResolvedFromTransfer(resolved, ' MAGDIWANG ')).toBe(true);
+        expect(isResolvedFromTransfer({ ...resolved, transferHistory: [], transferTrail: [incoming] }, 'Magdiwang')).toBe(true);
+        expect(isResolvedFromTransfer({
+            status: 'resolved', municipalityName: ' magdiwang ', transferHistory: [incoming],
+        }, 'Magdiwang')).toBe(true);
+    });
+
+    test.each(['pending', 'disapproved', 'cancelled'])('excludes a %s entry even when the destination matches', (decision) => {
+        expect(isResolvedFromTransfer({
+            ...resolved, transferTrail: [{ ...incoming, decision }],
+        }, 'Magdiwang')).toBe(false);
+    });
+
+    test('honors an acknowledged pending entry and checks earlier approvals too', () => {
+        const pending = { ...incoming, decision: 'pending' };
+        const acknowledged = { ...pending, acknowledgedAt: '2026-01-01T12:00:00Z' };
+        expect(isResolvedFromTransfer({ ...resolved, transferTrail: [acknowledged] }, 'Magdiwang')).toBe(true);
+        expect(isResolvedFromTransfer({ ...resolved, transferTrail: [approved, pending] }, 'Magdiwang')).toBe(true);
+    });
+
+    test('counts only the final municipality, including a transfer out and back', () => {
+        const chain = { ...resolved, municipalityName: 'San Fernando', transferTrail: [approved, onward] };
+        expect(isResolvedFromTransfer(chain, 'Cajidiocan')).toBe(false);
+        expect(isResolvedFromTransfer(chain, 'Magdiwang')).toBe(false);
+        expect(isResolvedFromTransfer(chain, 'San Fernando')).toBe(true);
+        const back = { fromMunicipalityName: 'San Fernando', toMunicipalityName: 'Magdiwang' };
+        expect(isResolvedFromTransfer({ ...resolved, transferTrail: [onward, back] }, 'Magdiwang')).toBe(true);
+    });
+
+    test('requires a real incoming transfer, a closing municipality and a valid resolution', () => {
+        expect(isResolvedFromTransfer(null, 'Magdiwang')).toBe(false);
+        expect(isResolvedFromTransfer(resolved, '')).toBe(false);
+        expect(isResolvedFromTransfer({ ...resolved, isFalseInformation: true }, 'Magdiwang')).toBe(false);
+        expect(isResolvedFromTransfer({ ...resolved, status: 'transferred' }, 'Magdiwang')).toBe(false);
+        for (const transferTrail of [null, [], [null], [onward], [{ ...approved, fromMunicipalityName: ' MAGDIWANG ' }]]) {
+            expect(isResolvedFromTransfer({ ...resolved, transferTrail }, 'Magdiwang')).toBe(false);
+        }
+    });
+});
 
 describe('incidentReportConfig capabilities and jurisdiction', () => {
     const transferredReport = {

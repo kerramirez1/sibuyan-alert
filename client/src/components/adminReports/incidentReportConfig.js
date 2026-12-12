@@ -168,6 +168,24 @@ export const getTransferDecision = (transfer, report = null) => {
     return transfer.decision;
 };
 
+export const isResolvedFromTransfer = (report, municipalityName) => {
+    if (report?.status !== 'resolved' || report.isFalseInformation) return false;
+    const municipality = normalizeMunicipalityKey(municipalityName);
+    if (!municipality || normalizeMunicipalityKey(report.municipalityName) !== municipality) return false;
+
+    const transfers = Array.isArray(report.transferHistory) && report.transferHistory.length
+        ? report.transferHistory
+        : report.transferTrail;
+    return Array.isArray(transfers) && transfers.some((entry) => {
+        const from = normalizeMunicipalityKey(entry?.fromMunicipalityName);
+        // Only the entry can establish approval here. The current owner may
+        // also be the destination of a separate, still-pending request.
+        return Boolean(from) && from !== municipality
+            && normalizeMunicipalityKey(entry?.toMunicipalityName) === municipality
+            && getTransferDecision(entry) === 'approved';
+    });
+};
+
 export const isAssignedResponder = (user, report) => {
     if (user?.role !== 'responder' || !report) return false;
 

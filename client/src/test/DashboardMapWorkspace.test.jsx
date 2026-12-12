@@ -604,10 +604,13 @@ describe('DashboardMapWorkspace permissions', () => {
             isAdmin: role === 'municipal_admin',
         }));
         const grid = screen.getByTestId('map-summary-cards');
-        expect(grid.className).toBe('mt-1.5 grid grid-cols-2 gap-2 sm:mt-2 sm:grid-cols-1 sm:gap-3 lg:min-h-0 lg:flex-1 lg:auto-rows-fr lg:gap-2');
-        expect(grid.children).toHaveLength(4);
+        const rows = role === 'municipal_admin' ? 'lg:auto-rows-[minmax(min-content,1fr)]' : 'lg:auto-rows-fr';
+        expect(grid.className).toBe(`mt-1.5 grid grid-cols-2 gap-2 sm:mt-2 sm:grid-cols-1 sm:gap-3 lg:min-h-0 lg:flex-1 ${rows} lg:gap-2`);
+        expect(grid.children).toHaveLength(role === 'municipal_admin' ? 5 : 4);
         for (const card of grid.children) {
-            expect(card).not.toHaveClass('max-sm:min-h-[104px]', 'col-span-2');
+            expect(card).not.toHaveClass('max-sm:min-h-[104px]');
+            if (card === grid.children[4]) expect(card).toHaveClass('col-span-2', 'sm:col-span-1');
+            else expect(card).not.toHaveClass('col-span-2');
             expect(card).toHaveClass('px-3', 'py-3', 'sm:px-4', 'lg:justify-center');
         }
         expect(screen.queryByTestId('map-empty-state-outlet')).not.toBeInTheDocument();
@@ -727,7 +730,7 @@ describe('DashboardMapWorkspace permissions', () => {
                 isAdmin: true,
                 isResponder: false,
                 isReporter: false,
-                expectedMetrics: 4,
+                expectedMetrics: 5,
             },
         ];
 
@@ -831,7 +834,7 @@ describe('DashboardMapWorkspace permissions', () => {
         expect(reporterCards.filter((card) => !/pending review/i.test(card))).toEqual(guestCards);
     });
 
-    test('gives every signed-in role the same four overview cards, in the same order', () => {
+    test('keeps the shared four cards in order and appends the transfer count only for municipal admins', () => {
         const reports = [
             { _id: 'p1', status: 'pending', coordinates: { lat: 12.4, lng: 122.6 } },
             { _id: 'v1', status: 'verified', coordinates: { lat: 12.41, lng: 122.61 } },
@@ -867,24 +870,64 @@ describe('DashboardMapWorkspace permissions', () => {
             view.unmount();
         }
 
-        // One row of four, whatever the account. The rail and the cards used to
-        // be chosen per role, which is how the same incident became a different
-        // product per login.
-        expect(rowsByRole.reporter.map((card) => card.label)).toEqual([
-            'pending review', 'active incidents', 'resolved', 'risk zones',
+        const shared = ['pending review', 'active incidents', 'resolved', 'risk zones'];
+        expect(rowsByRole.reporter.map((card) => card.label)).toEqual(shared);
+        expect(rowsByRole.responder.map((card) => card.label)).toEqual(shared);
+        expect(rowsByRole.municipal_admin.map((card) => card.label)).toEqual([
+            ...shared, 'resolved from other municipalities',
         ]);
-        for (const role of ['responder', 'municipal_admin']) {
-            expect(rowsByRole[role].map((card) => card.label))
-                .toEqual(rowsByRole.reporter.map((card) => card.label));
-        }
 
-        // What differs is copy about the same set, never an extra tile: an
-        // administrator and a reporter both read how much of the archive
-        // closed today — only the responder's line stays personal ("by you").
+        // Only the responder's archive line is personal.
         expect(rowsByRole.municipal_admin[2].helper).toMatch(/closed incidents · 0 today/i);
         expect(rowsByRole.reporter[2].helper).toMatch(/closed incidents · 0 today/i);
         expect(rowsByRole.reporter[2].helper).not.toMatch(/by you/i);
         expect(rowsByRole.responder[2].helper).toMatch(/closed incidents · 0 today by you/i);
+    });
+
+    describe('Resolved from other municipalities', () => {
+        const admin = {
+            user: { role: 'municipal_admin', assignedMunicipality: 'Magdiwang' },
+            isAdmin: true, isReporter: false,
+        };
+        const incoming = {
+            status: 'resolved', municipalityName: 'Magdiwang', incidentType: 'fire',
+            coordinates: { lat: 12.42, lng: 122.62 },
+            transferTrail: [{ fromMunicipalityName: 'Cajidiocan', toMunicipalityName: 'Magdiwang' }],
+        };
+
+        test('opens exactly the counted mapped records while keeping the full Resolved filter', () => {
+            const props = createProps({ ...admin, reports: [
+                { ...incoming, _id: 'legacy' },
+                { ...incoming, _id: 'approved', incidentType: 'medical', transferTrail: [{ ...incoming.transferTrail[0], decision: 'approved' }] },
+                { ...incoming, _id: 'local', transferTrail: [] },
+                { ...incoming, _id: 'off-map', coordinates: null },
+                { ...incoming, _id: 'flagged', isFalseInformation: true },
+                { ...incoming, _id: 'elsewhere', municipalityName: 'San Fernando' },
+            ] });
+            const view = renderWorkspace(props);
+            const grid = within(screen.getByTestId('map-summary-cards'));
+            const card = grid.getByRole('button', { name: 'View 2 resolved from other municipalities. Transferred in and closed here' });
+            expect(card.querySelector('.bg-gray-400')).toBeInTheDocument();
+            expect(grid.getByRole('button', { name: /^View 5 resolved\./i })).toBeInTheDocument();
+            fireEvent.click(card);
+            expect(props.setResponderMapFilter).toHaveBeenCalledWith('resolved');
+            expect(props.setMapSummaryPanel).toHaveBeenCalledWith('overview:resolved-from-transfers');
+            view.rerender(
+                <MemoryRouter>
+                    <DashboardMapWorkspace {...props} mapSummaryPanel="overview:resolved-from-transfers" />
+                </MemoryRouter>,
+            );
+            const panel = screen.getByRole('dialog', { name: 'Resolved from other municipalities' });
+            expect(within(panel).getAllByRole('article')).toHaveLength(2);
+            expect(findReportRow(panel, 'Fire')).toBeInTheDocument();
+            expect(findReportRow(panel, 'Medical')).toBeInTheDocument();
+        });
+
+        test('shows zero and explains an empty transfer archive', () => {
+            renderWorkspace(createProps({ ...admin, mapSummaryPanel: 'overview:resolved-from-transfers' }));
+            expect(screen.getByTestId('map-summary-cards').lastElementChild).toHaveAccessibleName(/^View 0 resolved from other municipalities/i);
+            expect(screen.getByText('No transferred-in incidents resolved yet')).toBeInTheDocument();
+        });
     });
 
     describe('Resolved card today line across roles', () => {

@@ -1,4 +1,7 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import ExcelJS from 'exceljs';
+import { MemoryRouter } from '../router';
+import DashboardPage from '../pages/DashboardPage';
 import { describe, expect, test, vi } from 'vitest';
 
 vi.mock('recharts', () => ({
@@ -20,7 +23,30 @@ vi.mock('recharts', () => ({
     YAxis: () => null,
 }));
 
-const mocks = vi.hoisted(() => ({ mapProps: vi.fn(), barProps: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+    mapProps: vi.fn(), barProps: vi.fn(), getReports: vi.fn(), writeWorkbook: vi.fn(),
+    callbacks: {},
+}));
+
+vi.mock('../context/AuthContext', () => ({
+    useAuth: () => ({ user: baseProps.user, isAuthenticated: true }),
+}));
+vi.mock('../context/SocketContext', () => ({
+    useSocket: () => ({
+        reconnectVersion: 0,
+        subscribe: (event, handler) => {
+            mocks.callbacks[event] = handler;
+            return () => { delete mocks.callbacks[event]; };
+        },
+    }),
+}));
+vi.mock('../services/api', () => ({ adminAPI: { getReports: mocks.getReports } }));
+vi.mock('../hooks/useGlobalHighRiskZones', () => ({ default: () => ({ zones: [] }) }));
+vi.mock('../utils/excelExport', async (importOriginal) => ({
+    ...await importOriginal(),
+    writeWorkbookToBuffer: mocks.writeWorkbook,
+}));
+vi.mock('file-saver', () => ({ default: { saveAs: vi.fn() } }));
 
 // Reach is an admin-only fetch of its own; stubbed so the section is on screen
 // and its layout is testable without a network round trip.
@@ -90,7 +116,68 @@ const baseProps = {
     onOpenReports: vi.fn(),
 };
 
+const transferLabel = 'Resolved from other municipalities';
+const transferTile = () => within(screen.getByTestId('overview-band')).getByText(transferLabel).parentElement;
+
+const expectTransferExport = async (resolved, transfers, incidentCount) => {
+    mocks.writeWorkbook.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'Export dashboard data as Excel' }));
+    await waitFor(() => expect(mocks.writeWorkbook).toHaveBeenCalledOnce(), { timeout: 3000 });
+    const workbook = mocks.writeWorkbook.mock.calls[0][0];
+    expect(workbook).toBeInstanceOf(ExcelJS.Workbook);
+    const rows = workbook.getWorksheet('Summary').getSheetValues();
+    const index = rows.findIndex((row) => row?.[1] === 'Resolved Cases');
+    expect(rows[index].slice(1)).toEqual(['Resolved Cases', resolved]);
+    expect(rows[index + 1].slice(1)).toEqual([transferLabel, transfers]);
+    expect(workbook.getWorksheet('Incidents').rowCount).toBe(incidentCount + 2);
+};
+
 describe('DashboardAnalyticsWorkspace', () => {
+    test('defaults a missing transfer metric to zero in the overview and export', async () => {
+        render(<DashboardAnalyticsWorkspace {...baseProps} />);
+        expect(within(transferTile()).getByText('0')).toBeInTheDocument();
+        expect(transferTile()).toHaveTextContent('No resolved cases in scope');
+        await expectTransferExport(0, 0, 1);
+    });
+
+    test('DashboardPage scopes transferred resolutions and the workbook to the same period', async () => {
+        const year = selectedMonth.getFullYear();
+        const received = {
+            ...report, status: 'resolved', createdAt: new Date(year, selectedMonth.getMonth(), 12).toISOString(),
+            transferTrail: [{ fromMunicipalityName: 'Magdiwang', toMunicipalityName: 'Cajidiocan', decision: 'approved' }],
+        };
+        const otherMonth = selectedMonth.getMonth() === 0 ? 1 : 0;
+        mocks.getReports.mockResolvedValue({ data: { data: { reports: [
+            received,
+            { ...received, _id: 'local', transferTrail: [] },
+            { ...received, _id: 'flagged', isFalseInformation: true },
+            { ...received, _id: 'other-month', createdAt: new Date(year, otherMonth, 12).toISOString() },
+            { ...received, _id: 'other-year', createdAt: new Date(year - 1, 0, 12).toISOString() },
+        ] } } });
+        render(<MemoryRouter initialEntries={['/dashboard?view=analytics']}><DashboardPage /></MemoryRouter>);
+        await screen.findByText('50% of resolved cases');
+        expect(within(transferTile()).getByText('1')).toBeInTheDocument();
+        await expectTransferExport(2, 1, 2);
+
+        fireEvent.click(screen.getByRole('button', { name: 'Yearly' }));
+        expect(transferTile()).toHaveTextContent('67% of resolved cases');
+        await expectTransferExport(3, 2, 3);
+
+        fireEvent.click(screen.getByRole('button', { name: 'All time' }));
+        expect(transferTile()).toHaveTextContent('75% of resolved cases');
+        await expectTransferExport(4, 3, 4);
+
+        act(() => {
+            mocks.callbacks.reportTransferred({
+                id: 'live', fromMunicipality: 'San Fernando', toMunicipality: 'Cajidiocan',
+                transferTrail: [{ fromMunicipalityName: 'San Fernando', toMunicipalityName: 'Cajidiocan' }],
+            });
+            mocks.callbacks.reportResolved({ id: 'live', municipalityName: 'Cajidiocan' });
+        });
+        expect(transferTile()).toHaveTextContent('80% of resolved cases');
+        await expectTransferExport(5, 4, 5);
+    });
+
     test('renders the municipal briefing with its metrics and navigation', () => {
         const onOpenMap = vi.fn();
         const onOpenReports = vi.fn();
@@ -360,7 +447,7 @@ describe('DashboardAnalyticsWorkspace', () => {
             { date: 'Sep 6', fullDate: 'Sep 6, 2026', dayKey: '2026-09-06', total: 0, minor: 0, moderate: 0, severe: 0, critical: 0 },
         ];
 
-        test('rules the overview band for the phone layout and for four across from md', () => {
+        test('keeps the original pairs on phones and fits all five metrics across on desktop', () => {
             render(<DashboardAnalyticsWorkspace {...baseProps} />);
 
             const band = screen.getByTestId('overview-band');
@@ -368,7 +455,9 @@ describe('DashboardAnalyticsWorkspace', () => {
             // Four across is an md layout: a 640px viewport leaves 592px of
             // content, which is 148px per tile — narrower than the phone's own
             // two-column tiles, so sm was the band's most cramped state.
-            expect(band).toHaveClass('grid-cols-2', 'md:grid-cols-4');
+            expect(band.children).toHaveLength(5);
+            expect(band).toHaveClass('grid-cols-2', 'md:grid-cols-4', 'lg:grid-cols-5');
+            expect(band).toHaveClass('max-lg:[&>*:last-child]:col-span-full', 'lg:[&>*:last-child]:border-l');
 
             // `divide-y` is the trap this band fell into: it rules the top of
             // every child but the first, so in the two-column layout it drew a
